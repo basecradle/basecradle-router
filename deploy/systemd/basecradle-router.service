@@ -41,6 +41,17 @@ EnvironmentFile=/etc/basecradle-router/router.env
 StateDirectory=basecradle-router
 StateDirectoryMode=0755
 
+# THE OPERATOR'S CONTROL SOCKET (#570). `deploy/bin/discard-wakes`, run as root, asks the
+# daemon to throw away the wakes waiting for one agent over /run/basecradle-router/control.sock,
+# because those wakes live in the daemon's memory and only it can drop them. systemd makes this
+# directory owned by this unit's User before the daemon starts and removes it when the unit
+# stops, so the socket never outlives the daemon that made it. 0700: no agent's session can
+# reach the socket; the daemon also serves only a peer the kernel says is root, so the `router`
+# account that owns the directory cannot use it either. /run, not /var/lib: a socket is live
+# state with no meaning across a restart.
+RuntimeDirectory=basecradle-router
+RuntimeDirectoryMode=0700
+
 # NAME THE PROGRAM (#170). The daemon logs to stdout under `uv run uvicorn`, so
 # without this journald stamps every line SYSLOG_IDENTIFIER=uv — the router's own
 # log was attributed to its *launcher*. `journalctl -t basecradle-router` now reads

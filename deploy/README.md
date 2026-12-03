@@ -123,9 +123,15 @@ the daemon's *wake targets*, resolved from the registry below. Provisioning them
   wake-retries.json                # the deliveries waiting to be tried again after a temporary
                                    #   failure (#527), so a restart never loses one (0600: it names
                                    #   timelines and triggers). The DAEMON is its only writer: an
-                                   #   entry is added when a wake exits 75 and removed when its
-                                   #   schedule ends, so an idle box holds `"retries": []`.
+                                   #   entry is added when a wake exits 75 or pauses at a held wake
+                                   #   lock (#570, with its `paused_at`) and removed when its schedule
+                                   #   ends or an operator discards it, so an idle box holds
+                                   #   `"retries": []`.
   .wake-retries-*.tmp              # transient, as .evidence-*.tmp: removed at the next daemon start.
+/run/basecradle-router/            # systemd RuntimeDirectory, owned by `router` (0700), removed when
+                                   #   the unit stops (#570)
+  control.sock                     # the daemon's control socket (0600): `discard-wakes`, run as
+                                   #   root, reaches the daemon here; served only to a root peer.
 ```
 
 #### Who owns the daemon tree (and why root does)
@@ -324,14 +330,17 @@ The vocabulary, in the order one delivery produces it:
 | Line | Carries |
 |---|---|
 | `event=startup …` | one INFO at boot: `version=`, **`sha=`** (the deployed commit, read from `/etc/basecradle-router/deployed-sha`), `routes=`, `dedup_ttl=`, `wake_attempts=`, `breaker_*=`. The running daemon *states its own config* — so a Live Tail that looks wrong is first checked here: absent (it never started), stale `sha=` (the merged≠live gap, #54), or thresholds you did not expect. |
-| `event=delivery_decision …` | the route's ignore-vs-act call (#91): `source=`, `event_type=`, `decision=woke\|ignored`, `recipient=`, `delivery=`. A `woke` delivery gets **one more** decision line if it never launches a session of its own (#272), decided when it reaches the front of its agent's queue: `decision=coalesced into=<delivery>` (a successful wake that started after its event already read it) or `decision=dropped reason=issue_closed\|handoff_removed\|do_not_work` (its work ended while it waited). So `delivery=<id>` accounts for every delivery: `woke`, then at most one of these. |
+| `event=delivery_decision …` | the route's ignore-vs-act call (#91): `source=`, `event_type=`, `decision=woke\|ignored`, `recipient=`, `delivery=`. A `woke` delivery gets **one more** decision line if it never launches a session of its own (#272), decided when it reaches the front of its agent's queue: `decision=coalesced into=<delivery>` (a successful wake that started after its event already read it) or `decision=dropped reason=issue_closed\|handoff_removed\|do_not_work` (its work ended while it waited), or `decision=discarded … agent= stream= waiting=pause\|retry attempt= reason= by=` (an operator threw it away while it waited, #570; see *Discarding waiting wakes*). So `delivery=<id>` accounts for every delivery: `woke`, then at most one of these. |
 | `event=route_config …` | one INFO per route that has source-specific config, logged right after the banner: `source=`, then that route's own fields. The basecradle route states `recipient_keys=` and `shared_fallback=` (#236) — once every agent is keyed, an armed fallback and a retired one produce identical traffic, so nothing but this line distinguishes them. |
 | `event=verify_key …` | which signing key verified a basecradle delivery (#236): `source=`, `key_path=recipient\|fallback`, `recipient=`, `delivery=`. Emitted only *after* the signature checks out — before that the recipient is an unauthenticated claim. `key_path=` and not `key=`, which `event=breaker_tripped` already spends on its scope. |
-| `stage=<s> outcome=<o> …` | one per pipeline stage: `route`, `verify`, `normalize`, `resolve`, `lock`, `dedup`, `coalesce`, `recheck`, `wake_lock`, `breaker`, `wake`. **Every** stage carries **`source=<route>`** (below) — the fast half always did, and the slow half, the half that is *about a wake*, joined it in #222. A `stage=route` line for a path that names no route carries `source=unrouted requested=<segment>` instead (#462). |
+| `stage=<s> outcome=<o> …` | one per pipeline stage: `route`, `verify`, `normalize`, `resolve`, `lock`, `discard`, `dedup`, `coalesce`, `recheck`, `wake_lock`, `breaker`, `wake`. `outcome=paused` (#570, **WARNING**) is a wake that waits: at `wake_lock` under a held lock, at `breaker` for a paused wake coming back into a refusal. **Every** stage carries **`source=<route>`** (below) — the fast half always did, and the slow half, the half that is *about a wake*, joined it in #222. A `stage=route` line for a path that names no route carries `source=unrouted requested=<segment>` instead (#462). |
 | `event=wake_retry attempt=N/M …` | **WARNING** per transient wake failure that a retry follows. Before #170 the backoff was silent, so a flapping agent that eventually succeeded read as perfectly healthy. Carries `source=` too. A crash's retry follows at once, its tries counted `try=N/3` inside the one attempt the bracket names; a **temporary failure's** is scheduled (#527), and its line names the delivery's `attempt=N/4` and adds `delay=` and `retry_at=` — see *A temporary failure is retried later*, below. |
 | `event=wake_stopped …` | **WARNING**, once, when a wake was killed by SIGTERM or SIGKILL (#386): `signal=TERM\|KILL`, `exit=` (`-15`/`-9`: `sudo` died by the signal, which only a signal from outside the wake causes), `duration=`. A stop is never retried and never a failure: no `wake_retry`, no `outcome=failed`. See *Stopping a wake*, below. |
 | `event=wake_start …` / `event=wake_end …` | the **wake lifecycle bookends** (#228) — the human surface, below. |
-| `event=wake_refused reason=…` | a gate declined a wake: `reason=wake_lock_held` / `wake_lock_unparseable` (the NOC freeze interlock) or `reason=breaker_open` (the wake-rate breaker, cooling down). One spelling, whichever gate refused. Ends with the refused wake's **`source=`** (#459), so a refused probe says `source=probe`. |
+| `event=wake_paused …` | **WARNING**, once, when a wake begins to wait at a held wake lock (#570): `delivery=`, `agent=`, `source=`, `attempt=N/4`, `reason=wake_lock_held` (with the lock's `lock_reason=` and `expires_at=`) or `reason=wake_lock_unparseable` (with `detail=`). It waits in silence and runs when the lock clears. Replaces the `event=wake_refused reason=wake_lock_held` line every wake but a probe wrote until #570, when it was dropped. See *A wake lock pauses*, below. |
+| `event=wake_resumed …` | **INFO**, once, written just before a paused wake runs: `delivery=`, `agent=`, `source=`, `attempt=N/4`, `paused_at=`, `paused_for=`. |
+| `event=wake_refused reason=…` | a gate declined a wake: `reason=breaker_open` (the wake-rate breaker, cooling down), or, for a **probe** only, `reason=wake_lock_held` / `wake_lock_unparseable` (the NOC freeze interlock; every other wake pauses, #570). One spelling, whichever gate refused. Ends with the refused wake's **`source=`** (#459), so a refused probe says `source=probe`. |
+| `event=wakes_discarded …` | **WARNING**, once per `discard-wakes` (#570): `agent=`, `count=` (`0` when nothing waited), `queued=` (deliveries behind the running wake, not waiting yet, so not discarded), `reason=`, `by=`. One `decision=discarded` line per delivery precedes it. |
 | `event=breaker_tripped …` / `event=breaker_reset …` | the runaway-loop backstop firing (**ERROR**) and self-healing. `scope=`, `key=`, `agent=`, `count=`, `threshold=`, `window=`, `cooldown=`. No `source=`, by design: a trip is the state of a scope every wake shares, so a probe that tipped a real runaway over the cap must never hide it from its alarm. |
 | `event=wake_lock_unreadable …` / `event=wake_lock_stale …` | the freeze surface could not be read (**ERROR** — fail-open, the wake still runs) / a lock outlived its `expires_at`. No `source=`, for the same reason: a fact about the box, true whichever wake read it. |
 
@@ -399,8 +408,8 @@ emitted the line):
 |---|---|
 | **green** `\x1b[32m` | `event=wake_start`, `outcome=ok`, `event=breaker_reset` |
 | **blue** `\x1b[34m` | `event=wake_end` (the bookend's identity — its trailing `outcome=` carries the verdict's colour) |
-| **yellow** `\x1b[33m` | `event=wake_retry`, `event=wake_refused`, `event=wake_lock_stale`, `outcome=deferred` — the warning tier, neither success nor failure: a wake that did not run, or has not run yet (a deferred one has its retry scheduled, #527) |
-| **yellow** `\x1b[33m` | `event=wake_stopped`, `outcome=stopped` — the Operator's Choice tier: neither success nor failure, an outcome an operator chose (a stopped wake); never red, because nothing failed (basecradle-harness#799) |
+| **yellow** `\x1b[33m` | `event=wake_retry`, `event=wake_refused`, `event=wake_lock_stale`, `outcome=deferred`, `event=wake_paused`, `outcome=paused` — the warning tier, neither success nor failure: a wake that did not run, or has not run yet (a deferred one has its retry scheduled, #527; a paused one waits for a lock to clear, #570) |
+| **yellow** `\x1b[33m` | `event=wake_stopped`, `outcome=stopped`, `event=wakes_discarded` — the Operator's Choice tier: neither success nor failure, an outcome an operator chose (a stopped wake, waiting wakes thrown away); never red, because nothing failed (basecradle-harness#799) |
 | **red** `\x1b[31m` | `outcome=failed`, `outcome=rejected`, `event=breaker_tripped`, `event=wake_lock_unreadable` |
 
 Two rules govern them, and both are pinned by tests:
@@ -881,12 +890,13 @@ waking an agent while the NOC is converging (upgrading) its harness — a wake l
 venv is the failure to avoid. The NOC writes a root-owned lock at
 `/run/basecradle-noc/wake-locks/<slug>.lock` (on the `/run` tmpfs, so a reboot clears stale locks) for
 the duration of a converge; before each wake the router reads the agent's lock and, if it is **present
-and unexpired**, *refuses* the wake — logging `event=wake_refused reason=wake_lock_held agent=<slug>`
-(visible in BetterStack Live Tail via the `AI` source). No data is lost: the message stays on the
-platform's read API and the agent processes it on its next wake once the lock clears. An **expired** lock
+and unexpired**, **pauses** the wake (#570) — logging `event=wake_paused reason=wake_lock_held` with the
+delivery (visible in BetterStack Live Tail via the `AI` source) — and runs it once the lock clears,
+removed or expired: see *A wake lock pauses*, below. A probe never waits: it is refused, `event=wake_refused
+reason=wake_lock_held source=probe`. An **expired** lock
 (the NOC died mid-converge) is treated as stale — the router wakes but logs `event=wake_lock_stale` so
 the wedged converge is visible. There is **nothing to configure** (the lock path is the only contract,
-pinned by the capital) and it is harmless with no locks present — no lock file, never refuses. The lock
+pinned by the capital) and it is harmless with no locks present — no lock file, never pauses. The lock
 content is non-secret (slug + converge reason + timestamps), so the NOC publishes it world-readable
 (root-owned `0644` in a `0755` dir) and the unprivileged `router` daemon reads it directly; a perms fault
 fails *open* (the router wakes) with a loud `event=wake_lock_unreadable` `ERROR` rather than wedge the
@@ -1036,11 +1046,11 @@ then `outcome=failed`. Until the harness exits 75, nothing earns the schedule.
   (`stage=dedup outcome=ignored reason=retry_pending`) rather than waking into the same outage.
 - **A retry is a delivery again.** When its time comes it joins its agent's queue and passes every gate a
   delivery passes. A github issue closed in the wait is dropped by the recheck; a breaker refusal ends it.
-  Under the NOC's wake lock (a converge, or an operator's wake hold) it never runs and is never dropped: it
-  waits its own step's wait again (1, 5 or 30 minutes), then tries (`event=wake_retry … reason=wake_lock`).
+  Under the NOC's wake lock (a converge, or an operator's wake hold) it **pauses** like any delivery, its
+  attempt unspent, and runs when the lock clears (*A wake lock pauses*, below).
 - **A stop ends it.** A retry an operator stops with `stop-wake` is a stop, as any wake is, and nothing
-  follows it. Between attempts there is no process for `stop-wake` to signal; a wake hold keeps a waiting
-  retry from running.
+  follows it. Between attempts there is no process for `stop-wake` to signal: `discard-wakes` throws a
+  waiting retry away (*Discarding waiting wakes*, below).
 - **The wake is told which attempt it is**, so the last one can say so on its timeline:
   `wake-runner --attempt <n>/<of>`, exported after the privilege drop as **`BASECRADLE_WAKE_ATTEMPT`** and
   **`BASECRADLE_WAKE_ATTEMPTS`** (after `agent.env`, so the router's values win). A probe carries neither.
@@ -1064,6 +1074,81 @@ event=wake_retry attempt=1/4 delivery=0192f3a4-… agent=nova source=basecradle 
 stage=wake outcome=deferred delivery=0192f3a4-… agent=nova source=basecradle attempt=1/4 retry_at=2026-11-02T03:01:00Z duration=8.2s error="…"
 event=wake_start delivery=0192f3a4-… agent=nova source=basecradle attempt=2/4
 event=wake_end   delivery=0192f3a4-… agent=nova source=basecradle attempt=2/4 outcome=ok exit=0 duration=41.0s
+```
+
+### A wake lock pauses (#570)
+
+`@origin`, 2026-12-02: "Pause is a state. Jobs wait. Nothing is lost." A wake that meets a held wake lock
+(a converge, or any hold the NOC writes, whoever wrote it) **waits and runs when the lock clears**,
+removed or expired. There is no field, no kind of lock, no change to the lock file's contract: the NOC
+writes its locks exactly as before.
+
+- **It uses the one waiting path**, the scheduled retry's (#527): a paused delivery is kept in
+  `wake-retries.json` beside the retries, so it **survives a restart** of the daemon, and a success on its
+  issue or timeline cancels it (`decision=coalesced into=<delivery>`). So many deliveries for one
+  conversation during a pause become one wake after it.
+- **A pause spends no attempt.** The delivery runs as the attempt it was, with its whole retry schedule
+  still ahead of it: a wake that waits an hour and then meets an outage still gets its 1, 5 and 30
+  minutes.
+- **It waits in silence.** A paused delivery reads the lock again every 10 s in its own timer, through
+  the guard's non-logging read, and goes back onto its agent's queue only once the lock no longer holds.
+  So a long hold writes no line and records nothing, and a paused delivery is never counted in
+  `router-admin pending`: the NOC's idle waits are never held by work that is only waiting. The lock's
+  own `expires_at` bounds the wait; nothing here gives up on a paused delivery on a timer.
+- **The breaker never drops it.** A paused wake coming back meets the wake-rate breaker like any wake,
+  and the scheduler runs an agent's wakes one at a time, so a burst of resumed wakes drains one slow wake
+  at a time and stays far under the cap. If the breaker refuses one anyway (a run of near-instant wakes,
+  the shape the breaker exists to stop), it waits out the cooldown, `stage=breaker outcome=paused`, its
+  attempt still unspent, and runs then. The breaker decides exactly as before; a fresh delivery it
+  refuses is still dropped.
+- **A probe never waits**: it is refused, as before.
+- **`stop-wake` is unchanged**: it stops the running wake and ends that delivery.
+- **Lines**: `event=wake_paused` when a wake begins to wait and `event=wake_resumed` just before it runs,
+  one each (the line table above). The evidence ledger records the pause once, as a refusal at the
+  `wake_lock` gate, exactly as it recorded the old refusal.
+
+```
+stage=wake_lock outcome=paused delivery=0192f3a4-… agent=nova source=basecradle reason="wake_lock_held until 2026-11-02T04:00:00+00:00"
+event=wake_paused delivery=0192f3a4-… agent=nova source=basecradle attempt=1/4 reason=wake_lock_held lock_reason=wake_hold expires_at=2026-11-02T04:00:00Z
+event=wake_resumed delivery=0192f3a4-… agent=nova source=basecradle attempt=1/4 paused_at=2026-11-02T03:00:00Z paused_for=812.0s
+event=wake_start delivery=0192f3a4-… agent=nova source=basecradle attempt=1/4
+```
+
+### Discarding waiting wakes — `discard-wakes` (#570)
+
+`@origin`, 2026-12-02: "Discard is an action. Someone deliberately throws work away, once, and it is
+logged." It replaces the use of a hand-written lock to flush a backlog (2026-07-17): a lock now holds a
+backlog, and this is how it is thrown away.
+
+```bash
+sudo /opt/basecradle-router/bin/discard-wakes --agent <slug> --reason "<why>"
+```
+
+- **What it throws away**: every wake waiting for that agent, paused and scheduled retries alike,
+  including one whose time came and that sits in the agent's queue, once. It is not a state: a wake that
+  arrives a second later waits like any other.
+- **What it never touches**: a running wake (that is `stop-wake`, and the two stay two), and another
+  agent's wakes. A delivery queued behind a running wake has not met a lock yet, so it is not waiting
+  and is not discarded; the summary counts it as `queued=`, and it pauses the moment it meets a held lock.
+  To flush everything an agent has: hold its lock, `stop-wake` the running wake, then discard.
+- **Deliberate**: `--reason` is required, one line of printable characters, at most 200 of them; the
+  command refuses anything else, saying why, and so does the daemon. The daemon renders it the fleet's
+  one way, so it can neither break a line nor forge a field.
+- **Logged**, by the daemon under `basecradle-router`: one `event=delivery_decision … decision=discarded`
+  line per delivery (`agent=`, `delivery=`, `stream=` — the issue URL or timeline it was for —
+  `waiting=pause|retry`, `attempt=`, `reason=`, `by=`), then one `event=wakes_discarded` summary with the
+  count, `count=0` when nothing waited. The command prints the same. `by=` is `SUDO_USER`, asserted by sudo.
+- **How it reaches the daemon**: over `/run/basecradle-router/control.sock`, in the unit's
+  `RuntimeDirectory=` (`0700`, owned by `router`, removed with the unit). The daemon serves only a peer
+  the kernel says is root (`SO_PEERCRED`), so the `router` account cannot use it, and no sudoers rule
+  names the command. `BASECRADLE_ROUTER_CONTROL_SOCKET` moves it (`none` opens none, for a laptop).
+- **Exit codes**: `0` discarded, `3` nothing was waiting, `69` the daemon was unreachable or refused,
+  `77` not root, `2` usage (a missing or refused `--agent` or `--reason`). Nothing is discarded on any
+  exit but `0`.
+
+```
+event=delivery_decision source=basecradle event_type=message.created decision=discarded recipient=01a1… delivery=0192f3a4-… agent=nova stream=0192aaaa-… waiting=pause attempt=1/4 reason="flush after the roll" by=john
+event=wakes_discarded agent=nova count=1 queued=0 reason="flush after the roll" by=john
 ```
 
 ### Stopping a wake — `stop-wake` (#386)
@@ -1929,7 +2014,7 @@ never out of the mirrored tree), and they are this repo's to keep stable:
 | Contract | What the op does with it |
 |---|---|
 | `/opt/basecradle-router/app` | the **root-owned** daemon tree the op mirrors into (protecting its `.venv`, the one `router:router` path). Ownership is narrowed **before** the mirror and **read back after** it, and only then is anything root-owned installed (basecradle-noc#777). The op then runs **`uv sync --locked`** as `router`. The sync must land **before** the restart: the unit starts cache-less and `--no-sync`, so it neither rebuilds nor reaches the network — it runs exactly what the sync left (#280, #297). |
-| `deploy/bin/*` | **every** file reinstalled root-owned (`root:root`, `0755`) to `/opt/basecradle-router/bin/<name>` on every deploy (globbed, basecradle-noc#428), so a newly-added root-owned helper is never missed — today `wake-runner`, `probe-ack` (#208), `reboot-if-required.sh` (#297), `stop-wake` (#386), `claude-stream-translate` (#481: `wake-runner` refuses every builder wake while it is missing), `fleet-writers` (#484: the writer map Vector cannot start without), `set-wake-bin` (#535: the NOC's one-field registry setter for sealing a harness agent), and `router-admin` (the NOC calls the `app/` copy). **This is the path anything of ours that runs as root must live at**, so a root `ExecStart=` never depends on how the mirrored `app/` tree happens to be owned. `wake-runner` must be present and executable in the deployed tree, or the deploy fails. |
+| `deploy/bin/*` | **every** file reinstalled root-owned (`root:root`, `0755`) to `/opt/basecradle-router/bin/<name>` on every deploy (globbed, basecradle-noc#428), so a newly-added root-owned helper is never missed — today `wake-runner`, `probe-ack` (#208), `reboot-if-required.sh` (#297), `stop-wake` (#386), `discard-wakes` (#570: the operator's discard of an agent's waiting wakes, through the daemon's control socket), `claude-stream-translate` (#481: `wake-runner` refuses every builder wake while it is missing), `fleet-writers` (#484: the writer map Vector cannot start without), `set-wake-bin` (#535: the NOC's one-field registry setter for sealing a harness agent), and `router-admin` (the NOC calls the `app/` copy). **This is the path anything of ours that runs as root must live at**, so a root `ExecStart=` never depends on how the mirrored `app/` tree happens to be owned. `wake-runner` must be present and executable in the deployed tree, or the deploy fails. |
 | `deploy/systemd/*.service` + `*.timer` | **all** unit files installed (globbed `0644`), so a newly-added unit is never missed. Enable **policy stays the router's**: the op arms every `*.timer` (`enable --now`) and keeps `basecradle-router.service` enabled, but **never enables `*.service` generically** — it cannot tell `recovery.service` (must be enabled) from `reboot.service` (must stay timer-triggered, though it carries `[Install]`). **The reboot timer is not here**: it is per host (next row). |
 | `deploy/hosts/<fqdn>/basecradle-router-reboot.timer` | the host's **own** reboot window (#334), installed `0644` to `/etc/systemd/system/` and armed (`enable --now`) like the shared timers. There is deliberately no shared copy: a host whose directory lacks it gets no reboot timer, never another box's window. |
 | `/etc/basecradle-router/deployed-sha` | the SHA stamp, written `0644` — the drift source `drift-check.sh` reads. The file mode is world-readable but its directory is not: `/etc/basecradle-router` is `750 root:router` (it also holds `router.env`), so only root and the `router` group reach the stamp. That is by design — the drift unit runs `User=router` and traverses as a group member; any other reader (an operator account included) needs `sudo`. |

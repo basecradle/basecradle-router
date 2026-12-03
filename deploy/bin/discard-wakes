@@ -1,0 +1,200 @@
+#!/usr/bin/python3 -I
+"""discard-wakes — throw away the wakes waiting for one agent, deliberately, once, logged.
+
+Installed ROOT-OWNED at /opt/basecradle-router/bin/discard-wakes (root:root, 0755) by the
+NOC's deploy, like every `deploy/bin/*` helper, and run AS ROOT, beside `stop-wake`:
+
+    sudo /opt/basecradle-router/bin/discard-wakes --agent <slug> --reason "<why>"
+
+WHY IT EXISTS (basecradle-router#570). `@origin` ruled on 2026-12-02: "Pause is a state.
+Jobs wait. Nothing is lost." and "Discard is an action. Someone deliberately throws work
+away, once, and it is logged." A wake that meets a held wake lock now waits and runs when
+the lock clears, and a wake that failed for a temporary reason waits for its retry. This is
+how an operator throws those waiting wakes away instead: every one waiting for the agent,
+paused and scheduled alike, once. It is not a state: a wake that arrives a second later
+waits like any other. It replaces the use of a hand-written lock to flush a backlog
+(2026-07-17), which a lock no longer does.
+
+WHAT IT DOES NOT DO. It never stops a running wake; that is `stop-wake`, and the two stay
+two. A delivery queued behind a running wake has not met a lock yet, so it is not waiting
+on anything and is not discarded: the summary counts it as `queued=`, and it pauses the
+moment it meets a held lock. To flush everything an agent has, hold its lock, `stop-wake`
+the running wake, then discard.
+
+HOW IT REACHES THE DAEMON. The waiting wakes live in the router daemon's memory and its
+state file, so only the daemon can throw them away. This asks it, over the Unix socket the
+daemon serves in its runtime directory (`basecradle_router.control`): one JSON line in, one
+JSON line out. The daemon serves the request only when the kernel says the peer is root.
+
+WHAT IS LOGGED, by the daemon under `basecradle-router`: one `event=delivery_decision …
+decision=discarded` line per delivery, naming the agent, the delivery, the issue or timeline
+it was for (`stream=`), how it was waiting, the reason and who gave it; then one
+`event=wakes_discarded` summary with the count, `count=0` when nothing waited. This prints
+the same summary and one line per delivery, so the operator reads what the journal holds.
+
+THE REASON is required, and it is one printable line of at most 200 characters: no newline,
+tab or other control character. The daemon renders it the fleet's one way on its lines, so
+it can neither break a line nor forge a field. A reason refused here is refused with why,
+and so is one the daemon refuses; nothing is discarded either way.
+
+WHO DISCARDED is `SUDO_USER` — asserted by sudo, not by the caller — or the account running
+this when it was not reached through sudo.
+
+ROOT ONLY, AND NOTHING GRANTED. No sudoers rule names this file, so the router daemon's own
+account cannot run it, and the socket refuses it too.
+
+EXIT CODES
+
+    0   discarded     at least one waiting wake was thrown away
+    3   nothing       no wake was waiting for the agent (the summary says count=0)
+    69  unavailable   EX_UNAVAILABLE: the daemon could not be reached, or refused the request
+    77  not root      EX_NOPERM
+    2   usage         (argparse): a missing or refused --agent or --reason
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import pwd
+import re
+import socket
+import sys
+
+#: The daemon's socket — `basecradle_router.control.DEFAULT_CONTROL_SOCKET`, spelled again
+#: because this program runs standalone, and pinned equal by a test.
+CONTROL_SOCKET = "/run/basecradle-router/control.sock"
+#: `basecradle_router.control.MAX_REASON`, pinned equal by a test.
+MAX_REASON = 200
+#: An account name: `stop-wake`'s `_SLUG` and `basecradle_router.control._SLUG`, pinned equal.
+_SLUG = re.compile(r"\A[a-z_][a-z0-9_-]{0,63}\Z")
+#: Seconds to wait for the daemon's answer. A discard is a dictionary walk and one file write.
+TIMEOUT = 30.0
+#: The most an answer may be, in bytes: one line per discarded delivery.
+MAX_ANSWER = 4 * 1024 * 1024
+
+EXIT_DISCARDED = 0
+EXIT_NOTHING = 3
+EXIT_UNAVAILABLE = 69
+EXIT_NOT_ROOT = 77
+
+
+def check_reason(reason: str) -> str:
+    """``reason``, trimmed, when it is one printable line of at most :data:`MAX_REASON`.
+
+    Raises :class:`ValueError` saying what is wrong otherwise — the same rule, in the same
+    order, as `basecradle_router.control.check_reason`, which a test holds it to.
+    """
+    if not isinstance(reason, str):
+        raise ValueError("a reason is text")
+    text = reason.strip()
+    if not text:
+        raise ValueError("a discard needs a reason")
+    if len(text) > MAX_REASON:
+        raise ValueError(f"a reason is at most {MAX_REASON} characters, this one is {len(text)}")
+    if not text.isprintable():
+        raise ValueError("a reason is one line of printable characters")
+    return text
+
+
+def _operator() -> str:
+    """Who is discarding: sudo's own record of the caller, else this account."""
+    sudo_user = os.environ.get("SUDO_USER", "")
+    if _SLUG.match(sudo_user):
+        return sudo_user
+    try:
+        name = pwd.getpwuid(os.getuid()).pw_name
+    except KeyError:
+        return "root"
+    return name if _SLUG.match(name) else "root"
+
+
+def ask(path: str, request: dict) -> dict:
+    """Send ``request`` to the daemon at ``path``; its answer, or :class:`OSError`."""
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        sock.settimeout(TIMEOUT)
+        sock.connect(path)
+        sock.sendall(json.dumps(request).encode("utf-8") + b"\n")
+        data = b""
+        while b"\n" not in data:
+            chunk = sock.recv(65536)
+            if not chunk:
+                break
+            data += chunk
+            if len(data) > MAX_ANSWER:
+                raise OSError("the daemon's answer is too long")
+    try:
+        answer = json.loads(data.partition(b"\n")[0].decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise OSError("the daemon's answer is not one JSON line") from exc
+    if not isinstance(answer, dict):
+        raise OSError("the daemon's answer is not one JSON object")
+    return answer
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="discard-wakes",
+        description="Throw away every wake waiting for one agent, once (an operator's act).",
+    )
+    parser.add_argument("--agent", required=True, help="the agent's OS-user slug")
+    parser.add_argument(
+        "--reason",
+        required=True,
+        help=f"why, as one printable line of at most {MAX_REASON} characters (required)",
+    )
+    parser.add_argument("--socket", default=CONTROL_SOCKET, help=argparse.SUPPRESS)
+    args = parser.parse_args(argv)
+    if not _SLUG.match(args.agent):
+        parser.error(f"--agent is not an agent slug: {args.agent!r}")
+    try:
+        reason = check_reason(args.reason)
+    except ValueError as exc:
+        parser.error(f"--reason refused: {exc}")
+
+    if os.geteuid() != 0:
+        print("discard-wakes: must run as root (sudo)", file=sys.stderr)
+        return EXIT_NOT_ROOT
+
+    request = {"op": "discard", "agent": args.agent, "reason": reason, "by": _operator()}
+    try:
+        answer = ask(args.socket, request)
+    except OSError as exc:
+        print(
+            f"discard-wakes: could not reach the router daemon at {args.socket}: {exc}; "
+            "nothing was discarded",
+            file=sys.stderr,
+        )
+        return EXIT_UNAVAILABLE
+    if answer.get("ok") is not True:
+        print(
+            f"discard-wakes: the router daemon refused: {answer.get('error', 'no reason given')}"
+            "; nothing was discarded",
+            file=sys.stderr,
+        )
+        return EXIT_UNAVAILABLE
+
+    discarded = answer.get("discarded")
+    items = discarded if isinstance(discarded, list) else []
+    for item in items:
+        if isinstance(item, dict):
+            print(
+                "discarded delivery={delivery} source={source} stream={stream} "
+                "waiting={waiting} attempt={attempt}".format(
+                    **{key: item.get(key, "?") for key in _ITEM_KEYS}
+                )
+            )
+    count = answer.get("count", len(items))
+    print(
+        f"discard-wakes: agent={args.agent} count={count} queued={answer.get('queued', 0)} "
+        f"by={request['by']}" + ("" if count else " (nothing was waiting)")
+    )
+    return EXIT_DISCARDED if count else EXIT_NOTHING
+
+
+_ITEM_KEYS = ("delivery", "source", "stream", "waiting", "attempt")
+
+
+if __name__ == "__main__":
+    sys.exit(main())
