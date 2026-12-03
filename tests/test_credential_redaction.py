@@ -16,6 +16,7 @@ import json
 import random
 import re
 import time
+from collections.abc import Callable
 
 import pytest
 
@@ -138,16 +139,31 @@ def test_a_name_the_canary_does_not_read_is_kept(text: str, canary) -> None:
     assert redact_credentials(text) == text
 
 
+#: The longest one reading of a long text may take. Linear, each takes milliseconds to a third of a
+#: second; quadratic, tens of seconds. A bound per reading, never per test, so a case added to a
+#: test never wears down the margin of the cases already in it, and any one reading slower by more
+#: than 1.2 s fails, where the old 5.0 s sum let 1.5 s spread across them pass.
+_LINEAR_SECONDS = 1.5
+
+
+def _linear(read: Callable[[str], object], text: str) -> None:
+    started = time.monotonic()
+    read(text)
+    elapsed = time.monotonic() - started
+    assert elapsed < _LINEAR_SECONDS, (
+        f"{read.__name__}: {elapsed:.2f}s reading {len(text):,} characters,"
+        f" {text[:24]!r} … {text[-24:]!r}"
+    )
+
+
 def test_a_long_run_of_capitals_is_read_in_linear_time() -> None:
     # The canary's own pattern took jq 30 s on 50,000 capitals; a stalled translator hangs a wake.
     # Linear, this is milliseconds; quadratic, tens of seconds: the bound is far from both.
-    started = time.monotonic()
-    redact_credentials("A" * 50_000 + "=x")
-    redact_credentials("KEY" * 17_000 + "=x")
-    redact_credentials("_" * 50_000 + "TOKEN=x")
-    redact_credentials("KEY_BASE" * 10_000 + "_X=x")
-    redact_credentials("A_TOKEN" * 10_000 + "_BASEX=x")
-    assert time.monotonic() - started < 5.0
+    _linear(redact_credentials, "A" * 50_000 + "=x")
+    _linear(redact_credentials, "KEY" * 17_000 + "=x")
+    _linear(redact_credentials, "_" * 50_000 + "TOKEN=x")
+    _linear(redact_credentials, "KEY_BASE" * 10_000 + "_X=x")
+    _linear(redact_credentials, "A_TOKEN" * 10_000 + "_BASEX=x")
 
 
 def test_nesting_no_interpreter_stack_could_hold_is_read_whole() -> None:
@@ -439,25 +455,23 @@ def test_no_run_of_scheme_words_lets_a_token_through(canary) -> None:
 
 
 def test_a_long_run_of_scheme_words_is_read_in_linear_time() -> None:
-    started = time.monotonic()
-    redact_credentials("A_TOKEN=" + "Bearer " * 50_000 + "x")
-    redact_credentials("A_TOKEN=" + "Bearer\t" * 50_000)
-    redact_credentials("A_TOKEN=" + "xbearer" * 50_000)
-    redact_credentials("A_TOKEN=" + "xBearer" * 50_000 + " x")
+    _linear(redact_credentials, "A_TOKEN=" + "Bearer " * 50_000 + "x")
+    _linear(redact_credentials, "A_TOKEN=" + "Bearer\t" * 50_000)
+    _linear(redact_credentials, "A_TOKEN=" + "xbearer" * 50_000)
+    _linear(redact_credentials, "A_TOKEN=" + "xBearer" * 50_000 + " x")
     # Lead words before a scheme word a tab glues to a value (#502), and tabs alone.
     for lead in ("x\t", "'q'\t", "`a`\t", "a\\'\t", "x\tBearer ", "\t", "${x\t", "$'a\\'\t"):
-        redact_credentials("A_TOKEN=" + lead * 40_000 + " x")
-        redact_credentials(("A_TOKEN=" + lead) * 20_000)
+        _linear(redact_credentials, "A_TOKEN=" + lead * 40_000 + " x")
+        _linear(redact_credentials, ("A_TOKEN=" + lead) * 20_000)
     # Credential names inside a value (#504's review), each read once however densely they come.
     for inner in ("x,A_TOKEN=", "x'q'A_TOKEN=", "x,A_TOKEN=\t", "x,A_TOKEN=Bearer "):
-        redact_credentials("A_TOKEN=" + inner * 30_000 + "x")
-    bounded("A_TOKEN=" + "Bearer " * 50_000 + "x")
-    bounded("A_TOKEN=" + "x\t" * 50_000 + "x")
+        _linear(redact_credentials, "A_TOKEN=" + inner * 30_000 + "x")
+    _linear(bounded, "A_TOKEN=" + "Bearer " * 50_000 + "x")
+    _linear(bounded, "A_TOKEN=" + "x\t" * 50_000 + "x")
     # A first reading the gap reading may read farther, before a quote left open (#561): the check
     # is read no farther than it must, so the reply stays linear.
     for piece in ('A_TOKEN=Bearer\n"', "A_TOKEN=Bearer\n`", "A_TOKEN=aB_TOKEN= x", "A_TOKEN=\t\n'"):
-        redact_credentials(piece * 20_000)
-    assert time.monotonic() - started < 5.0
+        _linear(redact_credentials, piece * 20_000)
 
 
 def test_redacting_twice_is_redacting_once() -> None:
