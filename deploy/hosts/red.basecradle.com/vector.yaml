@@ -1000,6 +1000,132 @@ transforms:
               ""
           }
           scrub_pos = 0
+          if contains(scrub_text, "-----") {
+              armor_begins = []
+              armor_ends = []
+              replace_with(scrub_text, r'(?P<pre>[\s\S]*?)(?:-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----)') -> |armor_match| {
+                  if !scrub_failed {
+                      span_at = scrub_pos + length(string(armor_match.pre) ?? "")
+                      if length(armor_begins) >= scrub_most { scrub_failed = true } else {
+                          armor_begins = push(armor_begins, [span_at, scrub_pos + length(armor_match.string)])
+                      }
+                  }
+                  scrub_pos = scrub_pos + length(armor_match.string)
+                  ""
+              }
+              scrub_pos = 0
+              replace_with(scrub_text, r'(?P<pre>[\s\S]*?)(?:-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----)') -> |armor_match| {
+                  if !scrub_failed {
+                      span_at = scrub_pos + length(string(armor_match.pre) ?? "")
+                      if length(armor_ends) >= scrub_most { scrub_failed = true } else {
+                          armor_ends = push(armor_ends, [span_at, scrub_pos + length(armor_match.string)])
+                      }
+                  }
+                  scrub_pos = scrub_pos + length(armor_match.string)
+                  ""
+              }
+              scrub_pos = 0
+              for_each(armor_begins) -> |armor_k, armor_line| {
+                  if !scrub_failed {
+                      armor_from = to_int(get(armor_line, [0]) ?? 0) ?? 0
+                      armor_at = to_int(get(armor_line, [1]) ?? 0) ?? 0
+                      armor_next = get(armor_begins, [armor_k + 1, 0]) ?? null
+                      armor_bound = scrub_size
+                      if armor_next != null { armor_bound = to_int(armor_next) ?? scrub_size }
+                      if armor_from + 65536 < armor_bound { armor_bound = armor_from + 65536 }
+                      armor_to = -1
+                      armor_close = parse_regex(slice(scrub_text, armor_at, armor_bound) ?? "", r'\A(?P<before>[\s\S]*?)(?P<found>-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----)') ?? {}
+                      armor_found = string(armor_close.found) ?? ""
+                      if armor_found != "" {
+                          armor_close_to = armor_at + length(string(armor_close.before) ?? "") + length(armor_found)
+                          if armor_close_to - armor_from <= 16384 || strlen(slice(scrub_text, armor_from, armor_close_to) ?? "") <= 16384 {
+                              armor_to = armor_close_to
+                          }
+                      }
+                      if armor_to < 0 {
+                          armor_window = slice(scrub_text, armor_at, armor_at + 4096) ?? ""
+                          if armor_at + 4096 < scrub_size && match(armor_window, r'\A(?:(?:\r\n|[\r\n]|\\+r\\+n|\\+[nr])(?:Proc-Type|DEK-Info|Comment|Version|Hash|Charset|MessageID):[ \t](?:[^\r\n\\]|\\+[^\\nr\r\n])*){0,8}(?:(?:\r|\\+(?:r\\*)?|(?:\r\n|[\r\n]|\\+r\\+n|\\+[nr])[A-Za-z-]*(?::(?:[ \t](?:[^\r\n\\]|\\+[^\\nr\r\n])*\\*)?)?)|(?:[\x{0}-\x{20}\x{7f}-\x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}-\x{2029}\x{202f}\x{205f}\x{3000}]|\\|[A-Za-z0-9+/=])*)\x{FFFD}?\z') {
+                              armor_window = slice(scrub_text, armor_at, armor_at + 65536) ?? ""
+                              if armor_at + 65536 < scrub_size && match(armor_window, r'\A(?:(?:\r\n|[\r\n]|\\+r\\+n|\\+[nr])(?:Proc-Type|DEK-Info|Comment|Version|Hash|Charset|MessageID):[ \t](?:[^\r\n\\]|\\+[^\\nr\r\n])*){0,8}(?:(?:\r|\\+(?:r\\*)?|(?:\r\n|[\r\n]|\\+r\\+n|\\+[nr])[A-Za-z-]*(?::(?:[ \t](?:[^\r\n\\]|\\+[^\\nr\r\n])*\\*)?)?)|(?:[\x{0}-\x{20}\x{7f}-\x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}-\x{2029}\x{202f}\x{205f}\x{3000}]|\\|[A-Za-z0-9+/=])*)\x{FFFD}?\z') {
+                                  armor_window = slice(scrub_text, armor_at) ?? ""
+                              }
+                          }
+                          armor_open = parse_regex(armor_window, r'\A(?P<headers>(?:(?:\r\n|[\r\n]|\\+r\\+n|\\+[nr])(?:Proc-Type|DEK-Info|Comment|Version|Hash|Charset|MessageID):[ \t](?:[^\r\n\\]|\\+[^\\nr\r\n])*){0,8})(?P<body>(?:(?:[\x{0}-\x{20}\x{7f}-\x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}-\x{2029}\x{202f}\x{205f}\x{3000}]|\\+[nr])+[A-Za-z0-9+/=]{16,})*)') ?? {}
+                          armor_body = string(armor_open.body) ?? ""
+                          armor_to = armor_at + length(string(armor_open.headers) ?? "") + length(armor_body)
+                          if armor_body == "" {
+                              armor_open = parse_regex(armor_window, r'\A(?P<body>(?:(?:[\x{0}-\x{20}\x{7f}-\x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}-\x{2029}\x{202f}\x{205f}\x{3000}]|\\+[nr])+[A-Za-z0-9+/=]{16,})*)') ?? {}
+                              armor_to = armor_at + length(string(armor_open.body) ?? "")
+                          }
+                      }
+                      armor_tail = slice(scrub_text, armor_to, armor_to + 4096) ?? ""
+                      if armor_to + 4096 < scrub_size && match(armor_tail, r'\A(?:\\+[nr])*\\*\x{FFFD}?\z') {
+                          armor_tail = slice(scrub_text, armor_to, armor_to + 65536) ?? ""
+                          if armor_to + 65536 < scrub_size && match(armor_tail, r'\A(?:\\+[nr])*\\*\x{FFFD}?\z') {
+                              armor_tail = slice(scrub_text, armor_to) ?? ""
+                          }
+                      }
+                      armor_breaks = parse_regex(armor_tail, r'\A(?P<breaks>(?:\\+[nr])*)') ?? {}
+                      armor_to = armor_to + length(string(armor_breaks.breaks) ?? "")
+                      span_key = slice("000000000" + to_string(armor_from), -9) ?? ""
+                      span_had = -1
+                      span_prior = get(scrub_spans, [span_key, 0]) ?? null
+                      if span_prior != null { span_had = to_int(span_prior) ?? -1 }
+                      if span_had < 0 && scrub_count >= scrub_most {
+                          scrub_failed = true
+                      } else if span_had < 0 || armor_to > span_had {
+                          span_kind = "p"
+                          if span_had >= 0 { span_kind = string(get(scrub_spans, [span_key, 1]) ?? "p") ?? "p" }
+                          span_new, span_err = set(scrub_spans, [span_key], [armor_to, span_kind])
+                          if span_err == null { scrub_spans = span_new } else { scrub_failed = true }
+                          if span_had < 0 { scrub_count = scrub_count + 1 }
+                      }
+                  }
+              }
+              for_each(armor_ends) -> |_armor_k, armor_line| {
+                  if !scrub_failed {
+                      armor_from = to_int(get(armor_line, [0]) ?? 0) ?? 0
+                      armor_to = to_int(get(armor_line, [1]) ?? 0) ?? 0
+                      armor_floor = armor_from - 16384
+                      if armor_floor < 0 { armor_floor = 0 }
+                      armor_window = slice(scrub_text, armor_floor, armor_from) ?? ""
+                      if armor_floor > 0 && !match(armor_window, r'\A[\x00-\x7F]*\z') {
+                          armor_floor = armor_from - 65536
+                          if armor_floor < 0 { armor_floor = 0 }
+                          armor_window = replace(slice(scrub_text, armor_floor, armor_from) ?? "", r'\A', "")
+                          armor_chars = strlen(armor_window)
+                          if armor_chars > 16384 {
+                              armor_window = slice(armor_window, length(truncate(armor_window, armor_chars - 16384))) ?? ""
+                          }
+                      }
+                      armor_back = parse_regex(armor_window, r'(?:(?:\A|[^\\])(?P<body>(?:[A-Za-z0-9+/=]{16,}(?:[\x{0}-\x{20}\x{7f}-\x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}-\x{2029}\x{202f}\x{205f}\x{3000}]|\\+[nr])+)*[A-Za-z0-9+/=]+(?:[\x{0}-\x{20}\x{7f}-\x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}-\x{2029}\x{202f}\x{205f}\x{3000}]|\\+[nr])+(?:=[A-Za-z0-9+/]{4}(?:[\x{0}-\x{20}\x{7f}-\x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}-\x{2029}\x{202f}\x{205f}\x{3000}]|\\+[nr])+)?)|\\(?P<after>[A-Za-mo-qs-z0-9+/=](?:[A-Za-z0-9+/=]{15,}(?:[\x{0}-\x{20}\x{7f}-\x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}-\x{2029}\x{202f}\x{205f}\x{3000}]|\\+[nr])+(?:[A-Za-z0-9+/=]{16,}(?:[\x{0}-\x{20}\x{7f}-\x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}-\x{2029}\x{202f}\x{205f}\x{3000}]|\\+[nr])+)*[A-Za-z0-9+/=]+|[A-Za-z0-9+/=]*)(?:[\x{0}-\x{20}\x{7f}-\x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}-\x{2029}\x{202f}\x{205f}\x{3000}]|\\+[nr])+(?:=[A-Za-z0-9+/]{4}(?:[\x{0}-\x{20}\x{7f}-\x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}-\x{2029}\x{202f}\x{205f}\x{3000}]|\\+[nr])+)?))\z') ?? {}
+                      armor_body = string(armor_back.body) ?? string(armor_back.after) ?? ""
+                      armor_from = armor_from - length(armor_body)
+                      armor_tail = slice(scrub_text, armor_to, armor_to + 4096) ?? ""
+                      if armor_to + 4096 < scrub_size && match(armor_tail, r'\A(?:\\+[nr])*\\*\x{FFFD}?\z') {
+                          armor_tail = slice(scrub_text, armor_to, armor_to + 65536) ?? ""
+                          if armor_to + 65536 < scrub_size && match(armor_tail, r'\A(?:\\+[nr])*\\*\x{FFFD}?\z') {
+                              armor_tail = slice(scrub_text, armor_to) ?? ""
+                          }
+                      }
+                      armor_breaks = parse_regex(armor_tail, r'\A(?P<breaks>(?:\\+[nr])*)') ?? {}
+                      armor_to = armor_to + length(string(armor_breaks.breaks) ?? "")
+                      span_key = slice("000000000" + to_string(armor_from), -9) ?? ""
+                      span_had = -1
+                      span_prior = get(scrub_spans, [span_key, 0]) ?? null
+                      if span_prior != null { span_had = to_int(span_prior) ?? -1 }
+                      if span_had < 0 && scrub_count >= scrub_most {
+                          scrub_failed = true
+                      } else if span_had < 0 || armor_to > span_had {
+                          span_kind = "p"
+                          if span_had >= 0 { span_kind = string(get(scrub_spans, [span_key, 1]) ?? "p") ?? "p" }
+                          span_new, span_err = set(scrub_spans, [span_key], [armor_to, span_kind])
+                          if span_err == null { scrub_spans = span_new } else { scrub_failed = true }
+                          if span_had < 0 { scrub_count = scrub_count + 1 }
+                      }
+                  }
+              }
+          }
       }
       scrub_parts = []
       scrub_done = 0
@@ -1165,7 +1291,7 @@ transforms:
                       scrub_failed = true
                   } else {
                       scrub_parts = push(scrub_parts, scrub_kept)
-                      scrub_mark = if scrub_open_kind == "c" { "'<a value the box redacted>'" } else if scrub_open_kind == "h" { "[REDACTED_HEARTBEAT_URL]" } else if scrub_open_kind == "x" { "x-api-key: [REDACTED]" } else if scrub_open_kind == "a" { "apiKey=[REDACTED]" } else if scrub_open_kind == "q" { "[REDACTED]" } else if scrub_open_kind == "b" { "Bearer [REDACTED]" } else if scrub_open_kind == "g" { "[REDACTED_GH_TOKEN]" } else if scrub_open_kind == "i" { "[REDACTED_BC_INTEGRATION_SECRET]" } else if scrub_open_kind == "u" { "[REDACTED_BC_TOKEN]" } else if scrub_open_kind == "k" { "[REDACTED_API_KEY]" } else if scrub_open_kind == "m" { "'<a value the box redacted>'" } else { "[REDACTED_A_LINE_THE_BOX_COULD_NOT_SCRUB]" }
+                      scrub_mark = if scrub_open_kind == "c" { "'<a value the box redacted>'" } else if scrub_open_kind == "h" { "[REDACTED_HEARTBEAT_URL]" } else if scrub_open_kind == "x" { "x-api-key: [REDACTED]" } else if scrub_open_kind == "a" { "apiKey=[REDACTED]" } else if scrub_open_kind == "q" { "[REDACTED]" } else if scrub_open_kind == "b" { "Bearer [REDACTED]" } else if scrub_open_kind == "g" { "[REDACTED_GH_TOKEN]" } else if scrub_open_kind == "i" { "[REDACTED_BC_INTEGRATION_SECRET]" } else if scrub_open_kind == "u" { "[REDACTED_BC_TOKEN]" } else if scrub_open_kind == "k" { "[REDACTED_API_KEY]" } else if scrub_open_kind == "m" { "'<a value the box redacted>'" } else if scrub_open_kind == "p" { "[REDACTED_PRIVATE_KEY]" } else { "[REDACTED_A_LINE_THE_BOX_COULD_NOT_SCRUB]" }
                       scrub_parts = push(scrub_parts, scrub_mark)
                   }
                   scrub_done = scrub_open_end
@@ -1276,7 +1402,7 @@ transforms:
                   scrub_failed = true
               } else {
                   scrub_parts = push(scrub_parts, scrub_kept)
-                  scrub_mark = if scrub_open_kind == "c" { "'<a value the box redacted>'" } else if scrub_open_kind == "h" { "[REDACTED_HEARTBEAT_URL]" } else if scrub_open_kind == "x" { "x-api-key: [REDACTED]" } else if scrub_open_kind == "a" { "apiKey=[REDACTED]" } else if scrub_open_kind == "q" { "[REDACTED]" } else if scrub_open_kind == "b" { "Bearer [REDACTED]" } else if scrub_open_kind == "g" { "[REDACTED_GH_TOKEN]" } else if scrub_open_kind == "i" { "[REDACTED_BC_INTEGRATION_SECRET]" } else if scrub_open_kind == "u" { "[REDACTED_BC_TOKEN]" } else if scrub_open_kind == "k" { "[REDACTED_API_KEY]" } else if scrub_open_kind == "m" { "'<a value the box redacted>'" } else { "[REDACTED_A_LINE_THE_BOX_COULD_NOT_SCRUB]" }
+                  scrub_mark = if scrub_open_kind == "c" { "'<a value the box redacted>'" } else if scrub_open_kind == "h" { "[REDACTED_HEARTBEAT_URL]" } else if scrub_open_kind == "x" { "x-api-key: [REDACTED]" } else if scrub_open_kind == "a" { "apiKey=[REDACTED]" } else if scrub_open_kind == "q" { "[REDACTED]" } else if scrub_open_kind == "b" { "Bearer [REDACTED]" } else if scrub_open_kind == "g" { "[REDACTED_GH_TOKEN]" } else if scrub_open_kind == "i" { "[REDACTED_BC_INTEGRATION_SECRET]" } else if scrub_open_kind == "u" { "[REDACTED_BC_TOKEN]" } else if scrub_open_kind == "k" { "[REDACTED_API_KEY]" } else if scrub_open_kind == "m" { "'<a value the box redacted>'" } else if scrub_open_kind == "p" { "[REDACTED_PRIVATE_KEY]" } else { "[REDACTED_A_LINE_THE_BOX_COULD_NOT_SCRUB]" }
                   scrub_parts = push(scrub_parts, scrub_mark)
               }
               scrub_done = scrub_open_end

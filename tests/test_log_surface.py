@@ -342,9 +342,10 @@ def test_every_rule_of_the_block_runs_for_every_writer() -> None:
     # A redaction nested inside a conditional holds only for what that conditional names. Every
     # rule's statement sits in the body of the one guard (an empty message, or one the pass refuses
     # whole), except the credential rule's, whose two guards are only that a value needs an `=`
-    # and that the parity pass needs a `"` to have a parity to read, and the heartbeat rule's,
-    # whose one guard is a host's parameter choosing between its two readings, so one of them
-    # runs for every writer on every host.
+    # and that the parity pass needs a `"` to have a parity to read, the heartbeat rule's, whose
+    # one guard is a host's parameter choosing between its two readings, so one of them runs for
+    # every writer on every host, and the private key's armor's (#573), whose one guard is that
+    # every armor line holds `-----`.
     source = _scrub_source()
     indent = _rule_indent(source)
     starts = [
@@ -356,11 +357,22 @@ def test_every_rule_of_the_block_runs_for_every_writer() -> None:
     # Every rule but the run over the parity pass's output, which reads `scrub_parity`; the
     # credential-named JSON member's is the eleventh (#516's last round), and the eight gap readings
     # beside them (#561): the credential rule's run and its wide run, `x-api-key`, two of
-    # `api_key=`, the bearer header's two readings and the member, the member's gap reading last.
+    # `api_key=`, the bearer header's two readings and the member, the member's gap reading last
+    # of them; then the armor's BEGIN lines and its END lines (#573), recorded where they stand.
     # (Neither parity pass is counted: each writes an output of its own, `scrub_parity` and
     # `scrub_parity_gap`, so neither opens its line with `replace_with`.)
-    assert len(starts) == 19, len(starts)
-    assert "(?P<member_0>" in source[starts[-1].start() : source.index("\n", starts[-1].start())]
+    assert len(starts) == 21, len(starts)
+    assert "(?P<member_0>" in source[starts[-3].start() : source.index("\n", starts[-3].start())]
+    armor_guard = " " * indent + 'if contains(scrub_text, "-----") {\n'
+    assert source.count(armor_guard) == 1
+    armor = source.index(armor_guard)
+    armor_end = source.index("\n" + " " * indent + "}\n", armor) + 1
+    armor_lines = [m for m in starts if armor < m.start() < armor_end]
+    assert armor_lines == starts[-2:]
+    assert [source[m.end() : source.index("\n", m.end())][:20] for m in armor_lines] == [
+        "[\\s\\S]*?)(?:-----BEG",
+        "[\\s\\S]*?)(?:-----END",
+    ]
     credential = source.index('if contains(scrub_text, "=") {')
     end = source.index("\n" + " " * indent + "}\n", credential)
     guard = " " * indent + "if scrub_heartbeat_to_quote {\n"
@@ -372,6 +384,9 @@ def test_every_rule_of_the_block_runs_for_every_writer() -> None:
     assert [m.start() < otherwise for m in branches] == [True, False], branches
     for m in starts:
         if credential < m.start() < end:
+            continue
+        if m in armor_lines:
+            assert len(m.group(1)) == indent + 4
             continue
         if m in branches:
             assert len(m.group(1)) == indent + 4

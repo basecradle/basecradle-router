@@ -431,6 +431,19 @@ _LONG_TEXTS = {
     "x-api-key glued bearers": _fill("x-api-key: KBearer '"),
     "api-key glued bearers": _fill('api_key=KBearer "'),
     "heartbeat glued bearers": _fill("/heartbeat/K9xBearer "),
+    # A private key's armor (#573): BEGIN and END lines past `scrub_most` (the pass fails closed
+    # before it reads one), and under it, each line's reading in its window: a body to the text's
+    # end, header values that hold the next BEGIN line, bodies read back from each END line across
+    # gaps of more than one byte, and one BEGIN line followed by END lines under the most.
+    "armor begin lines": _fill("-----BEGIN PRIVATE KEY-----"),
+    "armor end lines": _fill("-----END PRIVATE KEY-----"),
+    "armor one long body": "-----BEGIN PRIVATE KEY-----" + _fill("\nMIIEvQIBADANBgkqhkiG9w0BAQEF"),
+    "armor header values": _fill("-----BEGIN PRIVATE KEY-----\nComment: " + "c" * 200),
+    "armor bodies read back": _fill(
+        " MIIEvQIBADANBgkqhkiG9w0BAQEF" * 6 + "\n-----END PRIVATE KEY-----"
+    ),
+    "armor end lines after one begin line": "-----BEGIN PRIVATE KEY-----"
+    + _fill("\nMIIEvQIBADANBgkqhkiG9w0BAQEF" * 30 + "-----END PRIVATE KEY-----"),
 }
 
 

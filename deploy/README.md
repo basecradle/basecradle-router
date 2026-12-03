@@ -2799,6 +2799,43 @@ The box is the one place every writer passes, so `ai_scrub` carries the rule too
   of a string the member sits in and so a line no encoder wrote, ends the box's value, where the
   harness reads on to a quote its own run closes, into the field after it; and a raw control
   character, which no JSON string holds, ends the harness's value and not the box's.
+- **A private key's armor goes whole, whatever names it** (basecradle-router#573), a rule of the
+  block, to the fleet's one definition: basecradle-harness `docs/secret-shapes.md` →
+  `private_key_armor` (v0.221.0, basecradle-harness#1039, for basecradle#934). Before it no scrub in
+  the fleet had the rule: a PEM body on a flattened journal line, its line breaks escaped, passed
+  every rule unless a credential's name stood in front of it. An armor line is `-----BEGIN ` or
+  `-----END `, a label ending in `PRIVATE KEY` or `PRIVATE KEY BLOCK`, and `-----`; a public key's
+  and a certificate's armor are never taken. Three readings, on raw and escaped line breaks alike:
+  **closed**, a BEGIN line to the first END line after it, whole, whatever stands between them,
+  when it ends within 16,384 characters and no other BEGIN line comes first; **never closed**, the
+  BEGIN line, up to eight header lines (`Proc-Type:`, `DEK-Info:`, `Comment:`, `Version:`, `Hash:`,
+  `Charset:`, `MessageID:`, taken only when a body line follows them) and each following line of at
+  least 16 base64 characters; **never opened**, the END line, the line beside it of any length (and
+  beside an OpenPGP checksum, the line before it too) and each line of at least 16 before them, back
+  no further than 16,384 characters. Each takes the escaped line breaks right after it, so inside a
+  JSON string the marker stands before the closing quote. Two shapes the definition reads so, and the
+  box with it (#573, reported for the harness): a body read back that starts just after a JSON escape
+  other than a line break's (`x\t…`, `\u00e9…`, `\/…`) starts on the escape's letter, so a lone
+  backslash stands before the marker and the line is no longer JSON; and a body whose lines hold a
+  `\/` or are separated by a `\t` (an encoder that escapes the slash, PHP's `json_encode` by default)
+  is read forward only to it, so the rest of a key cut before its END line ships. The span ships as
+  `[REDACTED_PRIVATE_KEY]`, or as the credential's marker, the name kept, where it starts where a
+  credential-named value does (`PRIVATE_KEY="-----BEGIN …`). The definition's stated costs are the
+  box's: prose that quotes a BEGIN and an END line loses what stands between them, a BEGIN line
+  quoted alone loses itself and each run of 16 or more base64 characters after it, and a lone END
+  line loses itself and the word before it. Not matched, as the definition states: an armor with
+  four dashes, a URL-encoded one, a PEM encoded again as base64. The reach is in characters, as the
+  definition's is, though VRL counts bytes: the closed reading counts the characters of the armor it
+  found, and the reading back starts its window 16,384 characters before the END line. The patterns
+  hold no lookaround and no backreference, so RE2 reads them as VRL does. Each BEGIN and END line
+  is recorded before it is read, and past `scrub_most` of either the pass fails closed; each reading
+  reads its text in windows of 4 KiB, then 64 KiB, then the rest, the next only while what the last
+  holds could still be read on, so a reading costs about the armor's own length (the worst shape
+  measured, a 1 MiB message of BEGIN lines whose header values hold the next, 1.7 s on Vector
+  0.61.0, M1). `tests/armor_rule.py` states the definition twice, line by line in Python and as the
+  box's patterns; `tests/test_armor_rule.py` holds the box to the Python reading byte for byte, on
+  the standing differential's stream of armors and on the shapes at the readings' edges, and the
+  Python reading matched the harness's own `_armor_spans` at v0.221.0 on 20,004 texts (#573).
 - **Every field, because a writer chooses far more of the record than its message:** the identifier,
   the `CODE_*` fields, any field it names itself (journald's native protocol takes any upper-case
   name), and, by the binary it runs and the name it gives its process, `_EXE` and `_COMM`. The rule
