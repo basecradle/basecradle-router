@@ -33,9 +33,9 @@ it was for (`stream=`), how it was waiting, the reason and who gave it; then one
 the same summary and one line per delivery, so the operator reads what the journal holds.
 
 THE REASON is required, and it is one printable line of at most 200 characters: no newline,
-tab or other control character. The daemon renders it the fleet's one way on its lines, so
-it can neither break a line nor forge a field. A reason refused here is refused with why,
-and so is one the daemon refuses; nothing is discarded either way.
+tab or other control character, and no `=`. The daemon renders it the fleet's one way on its
+lines, so it can neither break a line nor forge a field. A reason refused here is refused
+with why, and so is one the daemon refuses; nothing is discarded either way.
 
 WHO DISCARDED is `SUDO_USER` — asserted by sudo, not by the caller — or the account running
 this when it was not reached through sudo.
@@ -48,6 +48,9 @@ EXIT CODES
     0   discarded     at least one waiting wake was thrown away
     3   nothing       no wake was waiting for the agent (the summary says count=0)
     69  unavailable   EX_UNAVAILABLE: the daemon could not be reached, or refused the request
+    75  unknown       EX_TEMPFAIL: the request was sent and no answer came back whole, so
+                      whether it discarded is unknown: read `event=wakes_discarded` in the
+                      journal before running it again
     77  not root      EX_NOPERM
     2   usage         (argparse): a missing or refused --agent or --reason
 """
@@ -77,7 +80,12 @@ MAX_ANSWER = 4 * 1024 * 1024
 EXIT_DISCARDED = 0
 EXIT_NOTHING = 3
 EXIT_UNAVAILABLE = 69
+EXIT_UNKNOWN = 75
 EXIT_NOT_ROOT = 77
+
+
+class AnswerLost(OSError):
+    """The request was sent, and its answer did not come back whole: the outcome is unknown."""
 
 
 def check_reason(reason: str) -> str:
@@ -95,6 +103,8 @@ def check_reason(reason: str) -> str:
         raise ValueError(f"a reason is at most {MAX_REASON} characters, this one is {len(text)}")
     if not text.isprintable():
         raise ValueError("a reason is one line of printable characters")
+    if "=" in text:
+        raise ValueError("a reason carries no '=': it is prose, never a field")
     return text
 
 
@@ -111,25 +121,35 @@ def _operator() -> str:
 
 
 def ask(path: str, request: dict) -> dict:
-    """Send ``request`` to the daemon at ``path``; its answer, or :class:`OSError`."""
+    """Send ``request`` to the daemon at ``path``; its answer.
+
+    Raises :class:`OSError` when the request never reached the daemon (nothing was done), and
+    :class:`AnswerLost` when it was sent and no answer came back whole (the daemon may have
+    discarded: only its journal line says).
+    """
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
         sock.settimeout(TIMEOUT)
         sock.connect(path)
         sock.sendall(json.dumps(request).encode("utf-8") + b"\n")
         data = b""
-        while b"\n" not in data:
-            chunk = sock.recv(65536)
-            if not chunk:
-                break
-            data += chunk
-            if len(data) > MAX_ANSWER:
-                raise OSError("the daemon's answer is too long")
+        try:
+            while b"\n" not in data:
+                chunk = sock.recv(65536)
+                if not chunk:
+                    break
+                data += chunk
+                if len(data) > MAX_ANSWER:
+                    raise AnswerLost("the daemon's answer is too long")
+        except AnswerLost:
+            raise
+        except OSError as exc:
+            raise AnswerLost(f"no answer: {exc}") from exc
     try:
         answer = json.loads(data.partition(b"\n")[0].decode("utf-8"))
     except (UnicodeDecodeError, ValueError) as exc:
-        raise OSError("the daemon's answer is not one JSON line") from exc
+        raise AnswerLost("the daemon's answer is not one JSON line") from exc
     if not isinstance(answer, dict):
-        raise OSError("the daemon's answer is not one JSON object")
+        raise AnswerLost("the daemon's answer is not one JSON object")
     return answer
 
 
@@ -160,6 +180,15 @@ def main(argv: list[str] | None = None) -> int:
     request = {"op": "discard", "agent": args.agent, "reason": reason, "by": _operator()}
     try:
         answer = ask(args.socket, request)
+    except AnswerLost as exc:
+        print(
+            f"discard-wakes: the request reached the router daemon but its answer was lost: "
+            f"{exc}; whether anything was discarded is unknown: read event=wakes_discarded "
+            f"agent={args.agent} in the journal (journalctl -t basecradle-router) before "
+            "running this again",
+            file=sys.stderr,
+        )
+        return EXIT_UNKNOWN
     except OSError as exc:
         print(
             f"discard-wakes: could not reach the router daemon at {args.socket}: {exc}; "

@@ -209,12 +209,20 @@ class _Rig:
         return self.results[-1]
 
     def after(self, seconds: float) -> PipelineResult:
-        """Let ``seconds`` pass, then fire the next armed retry."""
+        """Let ``seconds`` pass, fire the next armed timer, and return its first dispatch.
+
+        A retry's timer dispatches one delivery; an agent's lock poll, once the lock has
+        cleared, dispatches every delivery paused for that agent (:meth:`released`).
+        """
+        return self.released(seconds)[0]
+
+    def released(self, seconds: float) -> list[PipelineResult]:
+        """Let ``seconds`` pass, fire the next armed timer, and return every dispatch it made."""
         self.clock.at += timedelta(seconds=seconds)
         before = len(self.results)
         self.timers.fire_next()
-        assert len(self.results) == before + 1, "the retry was never dispatched"
-        return self.results[-1]
+        assert len(self.results) > before, "the retry was never dispatched"
+        return self.results[before:]
 
     def poll(self, seconds: float = 10.0) -> None:
         """Let ``seconds`` pass and fire the next armed timer, which dispatches nothing."""
@@ -557,9 +565,12 @@ def test_a_success_ends_every_paused_delivery_it_read(caplog: pytest.LogCaptureF
     events = [_event(at=START + timedelta(seconds=n)) for n in range(3)]
     for event in events:
         rig.deliver(event)
+    # One poll for the agent, however many deliveries wait on its lock.
+    assert rig.timers.live == [10.0]
     rig.lock.held = False
     with caplog.at_level(logging.INFO):
-        rig.after(10)
+        released = rig.released(10)
+    assert len(released) == 3
     assert len(rig.waker.calls) == 1
     assert rig.retries.waiting() == [] and rig.timers.live == []
     assert len(_lines(caplog, "decision=coalesced")) == 2
@@ -636,7 +647,7 @@ def test_paused_conversations_all_run_after_the_clear_none_refused() -> None:
     for event in events:
         rig.deliver(event)
     rig.lock.held = False
-    results = [rig.after(10 if n == 0 else 0) for n in range(len(events))]
+    results = rig.released(10)
     assert [_wake_stage(r) for r in results] == [(Stage.WAKE, Outcome.OK)] * len(events)
     assert all(Stage.BREAKER not in [s for s, _ in r.stages] for r in results)
     assert sorted(d for d, _ in rig.waker.calls) == sorted(e.delivery_id for e in events)
@@ -656,7 +667,7 @@ def test_a_resumed_wake_the_breaker_refuses_waits_for_it_and_is_never_dropped() 
     for event in events:
         rig.deliver(event)
     rig.lock.held = False
-    first = [rig.after(10 if n == 0 else 0) for n in range(4)]
+    first = rig.released(10)
     assert [_wake_stage(r) for r in first] == [
         (Stage.WAKE, Outcome.OK),
         (Stage.WAKE, Outcome.OK),
@@ -780,7 +791,17 @@ def test_a_discard_is_not_a_state() -> None:
 
 @pytest.mark.parametrize(
     "reason",
-    ["", "   ", "two\nlines", "a\ttab", "an \x1b[31mescape", "x" * 201, "zero​width", None],
+    [
+        "",
+        "   ",
+        "two\nlines",
+        "a\ttab",
+        "an \x1b[31mescape",
+        "x" * 201,
+        "zero​width",
+        "done by=root",
+        None,
+    ],
 )
 def test_discard_refuses_a_reason_that_is_not_one_printable_line(reason: object) -> None:
     rig = _Rig(_Waker())
@@ -838,10 +859,23 @@ def test_the_reason_cannot_break_the_line_or_forge_a_field(
     rig = _Rig(_Waker())
     _paused(rig, 1)
     with caplog.at_level(logging.INFO):
-        rig.pipeline.discard("nova", reason='done" by=root count=99', by="john")
+        rig.pipeline.discard("nova", reason='done" by root, after event breaker_tripped', by="john")
     [summary] = _lines(caplog, "event=wakes_discarded")
-    assert summary.endswith('agent=nova count=1 queued=0 reason="done\' by=root count=99" by=john')
+    # Quoted, its own quote turned, and with no '=' it can hold no key=value token: no
+    # substring search over the line (an alarm's needle) matches inside it.
+    assert summary.endswith(
+        'agent=nova count=1 queued=0 reason="done\' by root, after event breaker_tripped" by=john'
+    )
+    assert "event=breaker_tripped" not in summary
     assert all("\n" not in r.getMessage() for r in caplog.records)
+
+
+def test_a_reason_with_an_equals_sign_is_refused_saying_why() -> None:
+    rig = _Rig(_Waker())
+    _paused(rig, 1)
+    with pytest.raises(ValueError, match="carries no '='"):
+        rig.pipeline.discard("nova", reason="flush after event=breaker_tripped", by="john")
+    assert len(rig.retries.paused()) == 1
 
 
 def test_the_summary_counts_what_stays_queued_behind_a_running_wake() -> None:
@@ -1193,3 +1227,87 @@ def test_a_retry_whose_time_came_goes_onto_its_agents_queue() -> None:
     asyncio.run(server.drain())
     assert [attempt for _, attempt in waker.calls] == [WakeAttempt(1, 4), WakeAttempt(2, 4)]
     assert pipeline.retries.waiting() == []
+
+
+def test_an_agent_is_polled_once_however_many_deliveries_wait_on_its_lock() -> None:
+    # The lock is the agent's, so the wait is too: one poll, never one timer per delivery,
+    # which would cost a thread and a file read per delivery per poll on a long hold.
+    rig = _Rig(_Waker())
+    _paused(rig, 5)
+    assert rig.timers.live == [10.0]
+    for _ in range(3):
+        rig.poll()
+        assert rig.timers.live == [10.0]
+    assert len(rig.retries.paused()) == 5
+
+
+def test_a_discard_ends_the_agents_poll_with_what_waited_on_it() -> None:
+    rig = _Rig(_Waker())
+    _paused(rig, 2)
+    rig.pipeline.discard("nova", reason="flush after the roll", by="john")
+    assert rig.timers.live == []
+
+
+def test_a_cooldown_that_ends_under_a_lock_waits_on_the_lock_in_silence() -> None:
+    # A paused wake the breaker refused waits out the cooldown on its own timer; a lock
+    # taken meanwhile makes it wait on that lock, with the agent's one poll, and it runs,
+    # its attempt unspent, when the lock clears.
+    beat = [0.0]
+    breaker = WakeRateBreaker(
+        BreakerConfig(max_wakes=2, window=60.0, cooldown=60.0, stream_max_wakes=0),
+        clock=lambda: beat[0],
+    )
+    rig = _Rig(_Waker(), breaker=breaker)
+    events = _paused(rig, 4)
+    rig.lock.held = False
+    rig.released(10)
+    assert rig.timers.live == [60.0, 60.0]
+
+    rig.lock.held = True
+    beat[0] = 61.0
+    rig.poll(60)
+    rig.poll(0)
+    assert rig.timers.live == [10.0]
+    assert len(rig.retries.paused()) == 2
+
+    rig.lock.held = False
+    resumed = rig.released(10)
+    assert [_wake_stage(r) for r in resumed] == [(Stage.WAKE, Outcome.OK)] * 2
+    assert sorted(d for d, _ in rig.waker.calls) == sorted(e.delivery_id for e in events)
+    assert {a for _, a in rig.waker.calls} == {WakeAttempt(1, 4)}
+
+
+def test_a_discard_tombstone_never_outlives_a_submit_that_failed() -> None:
+    # Due, then discarded while it was being handed to the queue, then the hand-off failed:
+    # no dispatch will ever read its tombstone, so it goes with the failure, and a later
+    # dispatch of the same delivery is never taken for the discarded one.
+    timers = _Timers()
+    schedule = RetrySchedule(None, arm=timers, now=lambda: START)
+    event = _event()
+
+    def submit(agent: Agent, submitted: Event) -> None:
+        assert [d.event for d in schedule.discard(agent.key)] == [submitted]
+        raise RuntimeError("the scheduler is stopping")
+
+    schedule.start(submit, held=lambda _agent: False)
+    schedule.pause(NOVA, event, WakeAttempt(1, 4))
+    timers.fire_next()
+    assert schedule.waiting() == []
+    assert schedule.begin(NOVA.key, event).discarded is False
+
+
+def test_a_lock_taken_again_as_it_cleared_is_still_the_one_pause(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # The poll read the lock cleared; by the dispatch it was held again. Still the same
+    # pause: no second line, no second refusal on the ledger, and the wait measured whole.
+    rig = _Rig(_Waker())
+    with caplog.at_level(logging.INFO):
+        _paused(rig, 1)
+        rig.retries.start(rig.dispatch, held=lambda _agent: False)  # the poll reads it clear
+        rig.clock.at += timedelta(seconds=10)
+        rig.timers.fire_next()
+    assert len(_lines(caplog, "event=wake_paused")) == 1
+    assert rig.pipeline.evidence.snapshot().agent_wakes[NOVA.key].refused == 1
+    assert [p for _, _, p in rig.retries.paused()] == [START]
+    assert rig.waker.calls == []

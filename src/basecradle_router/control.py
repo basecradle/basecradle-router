@@ -80,7 +80,10 @@ def check_reason(reason: object) -> str:
 
     Raises :class:`ValueError` saying what is wrong with it otherwise. Printable is Python's
     :meth:`str.isprintable`: no control character (a newline, a tab, an ESC), no format or
-    unassigned code point; a space is the only blank it keeps.
+    unassigned code point; a space is the only blank it keeps. It carries no ``=``: quoting
+    already keeps it one field to a ``key=value`` reader, and without ``=`` it cannot hold a
+    ``key=value`` token either, so no substring search over the daemon's lines (an alarm's
+    needle) can match inside it.
     """
     if not isinstance(reason, str):
         raise ValueError("a reason is text")
@@ -91,6 +94,8 @@ def check_reason(reason: object) -> str:
         raise ValueError(f"a reason is at most {MAX_REASON} characters, this one is {len(text)}")
     if not text.isprintable():
         raise ValueError("a reason is one line of printable characters")
+    if "=" in text:
+        raise ValueError("a reason carries no '=': it is prose, never a field")
     return text
 
 
@@ -197,12 +202,18 @@ class ControlSocket:
 
     def start(self) -> bool:
         """Listen; ``False`` (with one warning) when the socket cannot be made."""
+        server: _Server | None = None
         try:
             self._clear_stale()
             server = _Server(self.path, self._discard, self._peer_uid)
             os.chmod(self.path, 0o600)
             self._inode = os.stat(self.path).st_ino
         except (OSError, ValueError) as exc:
+            if server is not None:
+                # Bound, so the socket is ours: close it and remove it, never left listening.
+                server.server_close()
+                with contextlib.suppress(OSError):
+                    os.unlink(self.path)
             logger.warning(
                 "event=control_socket_unavailable %s "
                 "(discard-wakes cannot reach this daemon; waiting wakes are unaffected)",

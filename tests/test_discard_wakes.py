@@ -28,6 +28,7 @@ import os
 import socket
 import stat
 import sys
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -285,6 +286,28 @@ def test_a_missing_runtime_directory_is_one_warning_never_a_failed_start(
     assert len(caplog.records) == 1
 
 
+def test_a_socket_it_bound_and_could_not_secure_is_closed_and_removed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    # Bound, then the chmod failed: never left listening at the path with no one to stop it.
+    monkeypatch.chdir(tmp_path)
+
+    def refuse(_path: str, _mode: int) -> None:
+        raise PermissionError("chmod refused")
+
+    monkeypatch.setattr(control.os, "chmod", refuse)
+    sock = ControlSocket("control.sock", _Calls(), peer_uid=lambda _s: 0)
+    with caplog.at_level(logging.WARNING, logger="basecradle_router.control"):
+        assert sock.start() is False
+    assert "event=control_socket_unavailable" in caplog.text
+    assert not os.path.lexists("control.sock")
+    monkeypatch.undo()
+    monkeypatch.chdir(tmp_path)
+    again = ControlSocket("control.sock", _Calls(), peer_uid=lambda _s: 0)
+    assert again.start()
+    again.stop()
+
+
 def test_the_unit_gives_the_socket_a_private_runtime_directory() -> None:
     lines = UNIT.read_text().splitlines()
     assert "RuntimeDirectory=basecradle-router" in lines
@@ -375,7 +398,9 @@ def test_a_discard_that_found_nothing_says_so_and_exits_3(
     assert out == "discard-wakes: agent=nova count=0 queued=0 by=john (nothing was waiting)\n"
 
 
-@pytest.mark.parametrize("reason", ["", "   ", "two\nlines", "x" * 201, "an \x1b[31mescape"])
+@pytest.mark.parametrize(
+    "reason", ["", "   ", "two\nlines", "x" * 201, "an \x1b[31mescape", "done by=root"]
+)
 def test_the_command_refuses_a_reason_that_is_not_one_printable_line(
     daemon: _Calls, reason: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -437,3 +462,69 @@ def test_who_discarded_is_sudos_record_of_the_caller(
     _run("--agent", "nova", "--reason", "flush")
     by = daemon.calls[-1][2]
     assert by != "not a name; rm -rf" and control._SLUG.match(by)
+
+
+def test_an_answer_lost_after_the_request_is_75_and_never_says_nothing_was_discarded(
+    daemon: _Calls, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # The daemon discarded, and its answer (one entry per delivery) was more than the
+    # command reads: the outcome is unknown to the command, so it says so and names the
+    # journal line, never "nothing was discarded".
+    monkeypatch.setattr(discard_wakes, "MAX_ANSWER", 16)
+    assert _run("--agent", "nova", "--reason", "flush") == 75
+    assert daemon.calls == [("nova", "flush", "john")]
+    err = capsys.readouterr().err
+    assert "nothing was discarded" not in err
+    assert "event=wakes_discarded agent=nova" in err
+
+
+def test_a_daemon_that_hangs_up_unanswered_is_75(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(discard_wakes.os, "geteuid", lambda: 0)
+    listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    listener.bind("control.sock")
+    listener.listen(1)
+
+    def hang_up() -> None:
+        conn, _ = listener.accept()
+        with conn:
+            conn.recv(65536)
+
+    thread = threading.Thread(target=hang_up)
+    thread.start()
+    try:
+        assert _run("--agent", "nova", "--reason", "flush") == 75
+    finally:
+        thread.join(timeout=5)
+        listener.close()
+    assert "whether anything was discarded is unknown" in capsys.readouterr().err
+
+
+def test_a_daemon_that_never_answers_is_75_once_the_wait_runs_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(discard_wakes.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(discard_wakes, "TIMEOUT", 0.2)
+    listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    listener.bind("control.sock")
+    listener.listen(1)
+    done = threading.Event()
+
+    def stay_silent() -> None:
+        conn, _ = listener.accept()
+        with conn:
+            conn.recv(65536)
+            done.wait(5)
+
+    thread = threading.Thread(target=stay_silent)
+    thread.start()
+    try:
+        assert _run("--agent", "nova", "--reason", "flush") == 75
+    finally:
+        done.set()
+        thread.join(timeout=5)
+        listener.close()
+    assert "no answer:" in capsys.readouterr().err

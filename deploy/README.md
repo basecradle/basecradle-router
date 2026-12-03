@@ -1090,11 +1090,15 @@ writes its locks exactly as before.
 - **A pause spends no attempt.** The delivery runs as the attempt it was, with its whole retry schedule
   still ahead of it: a wake that waits an hour and then meets an outage still gets its 1, 5 and 30
   minutes.
-- **It waits in silence.** A paused delivery reads the lock again every 10 s in its own timer, through
-  the guard's non-logging read, and goes back onto its agent's queue only once the lock no longer holds.
+- **It waits in silence.** The lock is the agent's, so one poll per paused agent, however many
+  deliveries wait, reads it every 10 s through the guard's non-logging read, and sends every delivery
+  paused for that agent back onto its queue at once, only when the lock no longer holds.
   So a long hold writes no line and records nothing, and a paused delivery is never counted in
-  `router-admin pending`: the NOC's idle waits are never held by work that is only waiting. The lock's
-  own `expires_at` bounds the wait; nothing here gives up on a paused delivery on a timer.
+  `router-admin pending`: the NOC's idle waits are never held by work that is only waiting. A held
+  lock's own `expires_at` bounds the wait; an **unparseable** lock holds until it is fixed or removed
+  (or a reboot clears `/run`), as it always held every wake, and each delivery that meets it says so on
+  its own `event=wake_paused reason=wake_lock_unparseable` line. Nothing here gives up on a paused
+  delivery on a timer.
 - **The breaker never drops it.** A paused wake coming back meets the wake-rate breaker like any wake,
   and the scheduler runs an agent's wakes one at a time, so a burst of resumed wakes drains one slow wake
   at a time and stays far under the cap. If the breaker refuses one anyway (a run of near-instant wakes,
@@ -1131,8 +1135,8 @@ sudo /opt/basecradle-router/bin/discard-wakes --agent <slug> --reason "<why>"
   agent's wakes. A delivery queued behind a running wake has not met a lock yet, so it is not waiting
   and is not discarded; the summary counts it as `queued=`, and it pauses the moment it meets a held lock.
   To flush everything an agent has: hold its lock, `stop-wake` the running wake, then discard.
-- **Deliberate**: `--reason` is required, one line of printable characters, at most 200 of them; the
-  command refuses anything else, saying why, and so does the daemon. The daemon renders it the fleet's
+- **Deliberate**: `--reason` is required, one line of printable characters, at most 200 of them, with
+  no `=`; the command refuses anything else, saying why, and so does the daemon. The daemon renders it the fleet's
   one way, so it can neither break a line nor forge a field.
 - **Logged**, by the daemon under `basecradle-router`: one `event=delivery_decision … decision=discarded`
   line per delivery (`agent=`, `delivery=`, `stream=` — the issue URL or timeline it was for —
@@ -1143,8 +1147,9 @@ sudo /opt/basecradle-router/bin/discard-wakes --agent <slug> --reason "<why>"
   the kernel says is root (`SO_PEERCRED`), so the `router` account cannot use it, and no sudoers rule
   names the command. `BASECRADLE_ROUTER_CONTROL_SOCKET` moves it (`none` opens none, for a laptop).
 - **Exit codes**: `0` discarded, `3` nothing was waiting, `69` the daemon was unreachable or refused,
-  `77` not root, `2` usage (a missing or refused `--agent` or `--reason`). Nothing is discarded on any
-  exit but `0`.
+  `75` the request was sent and its answer was lost, `77` not root, `2` usage (a missing or refused
+  `--agent` or `--reason`). Nothing is discarded on `3`, `69`, `77` or `2`. On `75` the outcome is
+  unknown: read `event=wakes_discarded agent=<slug>` in the journal before running it again.
 
 ```
 event=delivery_decision source=basecradle event_type=message.created decision=discarded recipient=01a1… delivery=0192f3a4-… agent=nova stream=0192aaaa-… waiting=pause attempt=1/4 reason="flush after the roll" by=john
