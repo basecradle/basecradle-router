@@ -84,13 +84,9 @@ PALETTE: Mapping[str, str] = MappingProxyType(
         "event=wake_refused": YELLOW,
         "event=wake_lock_stale": YELLOW,
         "outcome=deferred": YELLOW,
-        "event=wake_paused": YELLOW,
-        "outcome=paused": YELLOW,
-        # Operator's Choice tier — an operator stopped the wake, or threw waiting wakes
-        # away; nothing failed
+        # Operator's Choice tier — an operator stopped the wake; nothing failed
         "event=wake_stopped": YELLOW,
         "outcome=stopped": YELLOW,
-        "event=wakes_discarded": YELLOW,
         # failure
         "outcome=failed": RED,
         "outcome=rejected": RED,

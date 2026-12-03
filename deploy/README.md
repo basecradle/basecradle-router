@@ -408,8 +408,8 @@ emitted the line):
 |---|---|
 | **green** `\x1b[32m` | `event=wake_start`, `outcome=ok`, `event=breaker_reset` |
 | **blue** `\x1b[34m` | `event=wake_end` (the bookend's identity — its trailing `outcome=` carries the verdict's colour) |
-| **yellow** `\x1b[33m` | `event=wake_retry`, `event=wake_refused`, `event=wake_lock_stale`, `outcome=deferred`, `event=wake_paused`, `outcome=paused` — the warning tier, neither success nor failure: a wake that did not run, or has not run yet (a deferred one has its retry scheduled, #527; a paused one waits for a lock to clear, #570) |
-| **yellow** `\x1b[33m` | `event=wake_stopped`, `outcome=stopped`, `event=wakes_discarded` — the Operator's Choice tier: neither success nor failure, an outcome an operator chose (a stopped wake, waiting wakes thrown away); never red, because nothing failed (basecradle-harness#799) |
+| **yellow** `\x1b[33m` | `event=wake_retry`, `event=wake_refused`, `event=wake_lock_stale`, `outcome=deferred` — the warning tier, neither success nor failure: a wake that did not run, or has not run yet (a deferred one has its retry scheduled, #527) |
+| **yellow** `\x1b[33m` | `event=wake_stopped`, `outcome=stopped` — the Operator's Choice tier: neither success nor failure, an outcome an operator chose (a stopped wake); never red, because nothing failed (basecradle-harness#799) |
 | **red** `\x1b[31m` | `outcome=failed`, `outcome=rejected`, `event=breaker_tripped`, `event=wake_lock_unreadable` |
 
 Two rules govern them, and both are pinned by tests:
