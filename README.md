@@ -28,7 +28,9 @@ synthetic delivery, on-box, with no platform account and no trust edge with anyo
 python -m basecradle_router claims             # wake-edge, freeze and delivery-sink claims
 python -m basecradle_router selftest freeze     # prove the freeze surface is readable right now
 <mint> | python -m basecradle_router probe wake --agent <slug>   # prove one agent's wake edge, by using it
+python -m basecradle_router probe log-grammar   # prove the breaker alarm's needle line still renders
 python -m basecradle_router evidence            # what this router has demonstrably done
+python -m basecradle_router pending             # the wakes queued or in flight now (the idle signal)
 ```
 
 The synthetic wake is **token-free by construction** — the model binary is never started, and an agent
