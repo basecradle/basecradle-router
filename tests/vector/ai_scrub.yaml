@@ -1205,3 +1205,87 @@ tests:
           - type: "vrl"
             source: |
               assert_eq!(.message, "[basecradle-router] ping [REDACTED_HEARTBEAT_URL] failed | ping [REDACTED_HEARTBEAT_URL] failed")
+
+  # --- a private key's armor, to the harness's definition (basecradle-router#573) ---------------
+
+  - name: "a private key's closed armor goes whole, whatever stands between its lines"
+    inputs:
+      - insert_at: "ai_scrub"
+        type: "vrl"
+        source: |
+          # basecradle-router#573: the closed reading, a BEGIN line to the first END line after it.
+          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "loaded key -----BEGIN RSA PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCfabricatedPrivateKey0001BKcwggSjAgEAAoIB\nAQDFab1catedQ7ZkW9xDiffVq3Lm8Rt0\nq3Lm8Rt\n-----END RSA PRIVATE KEY----- from disk"}
+    outputs:
+      - extract_from: "ai_scrub"
+        conditions:
+          - type: "vrl"
+            source: |
+              assert_eq!(.message, "[basecradle-router] loaded key [REDACTED_PRIVATE_KEY] from disk")
+
+  - name: "a private key's armor inside a json string goes to the string's closing quote"
+    inputs:
+      - insert_at: "ai_scrub"
+        type: "vrl"
+        source: |
+          # The escaped line breaks after the armor go with it, so the line stays JSON.
+          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "{\"key\":\"-----BEGIN PRIVATE KEY-----\\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCfabricatedPrivateKey0001BKcwggSjAgEAAoIB\\nAQDFab1catedQ7ZkW9xDiffVq3Lm8Rt0\\n-----END PRIVATE KEY-----\\n\",\"n\":1}"}
+    outputs:
+      - extract_from: "ai_scrub"
+        conditions:
+          - type: "vrl"
+            source: |
+              assert_eq!(.message, "[basecradle-router] {\"key\":\"[REDACTED_PRIVATE_KEY]\",\"n\":1}")
+
+  - name: "a private key's armor cut after its body goes from its begin line"
+    inputs:
+      - insert_at: "ai_scrub"
+        type: "vrl"
+        source: |
+          # The never-closed reading: the BEGIN line and each escaped line of at least sixteen after it.
+          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "-----BEGIN OPENSSH PRIVATE KEY-----\\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCfabricatedPrivateKey0001BKcwggSjAgEAAoIB\\nAQDFab1catedQ7ZkW9xDiffVq3Lm8Rt0... [truncated]"}
+    outputs:
+      - extract_from: "ai_scrub"
+        conditions:
+          - type: "vrl"
+            source: |
+              assert_eq!(.message, "[basecradle-router] [REDACTED_PRIVATE_KEY]... [truncated]")
+
+  - name: "a private key's armor resumed before its end line goes back to the body's first line"
+    inputs:
+      - insert_at: "ai_scrub"
+        type: "vrl"
+        source: |
+          # The never-opened reading: the END line and each line of at least sixteen before it.
+          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "...continued: MIIEvQIBADANBgkqhkiG9w0BAQEFAASCfabricatedPrivateKey0001BKcwggSjAgEAAoIB\\nAQDFab1catedQ7ZkW9xDiffVq3Lm8Rt0\\nq3Lm8Rt\\n-----END EC PRIVATE KEY-----\\n tail"}
+    outputs:
+      - extract_from: "ai_scrub"
+        conditions:
+          - type: "vrl"
+            source: |
+              assert_eq!(.message, "[basecradle-router] ...continued: [REDACTED_PRIVATE_KEY] tail")
+
+  - name: "an openpgp private key's armor goes with its headers and its checksum"
+    inputs:
+      - insert_at: "ai_scrub"
+        type: "vrl"
+        source: |
+          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "-----BEGIN PGP PRIVATE KEY BLOCK-----\nVersion: GnuPG v2\nComment: fabricated\n\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCfabricatedPrivateKey0001BKcwggSjAgEAAoIB\n=AbCd\n-----END PGP PRIVATE KEY BLOCK-----"}
+    outputs:
+      - extract_from: "ai_scrub"
+        conditions:
+          - type: "vrl"
+            source: |
+              assert_eq!(.message, "[basecradle-router] [REDACTED_PRIVATE_KEY]")
+
+  - name: "a public key's and a certificate's armor are never taken"
+    inputs:
+      - insert_at: "ai_scrub"
+        type: "vrl"
+        source: |
+          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "-----BEGIN PUBLIC KEY-----\nAQDFab1catedQ7ZkW9xDiffVq3Lm8Rt0\n-----END PUBLIC KEY----- and -----BEGIN CERTIFICATE-----\nAQDFab1catedQ7ZkW9xDiffVq3Lm8Rt0\n-----END CERTIFICATE-----"}
+    outputs:
+      - extract_from: "ai_scrub"
+        conditions:
+          - type: "vrl"
+            source: |
+              assert_eq!(.message, "[basecradle-router] -----BEGIN PUBLIC KEY-----\nAQDFab1catedQ7ZkW9xDiffVq3Lm8Rt0\n-----END PUBLIC KEY----- and -----BEGIN CERTIFICATE-----\nAQDFab1catedQ7ZkW9xDiffVq3Lm8Rt0\n-----END CERTIFICATE-----")

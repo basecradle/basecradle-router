@@ -13,7 +13,10 @@ scheme words, names, openers, glue and closes, and its contexts), plus the three
 found: every rule's label after a credential value, an opener and a scheme word; a bearer header
 with an opened piece before a credential assignment; `api_key=`-heavy contexts. From a stream of
 its own it adds a credential-named JSON member inside none to six JSON strings (the block's member
-rule, the harness's since 0.198.4), now and then with a stray piece in the line. Every text carries
+rule, the harness's since 0.198.4), now and then with a stray piece in the line, and from another a
+private key's armor, whole or cut, raw, escaped, flattened or long past its reach (the block's
+armor rule, #573, the harness's since 0.221.0; `tests/test_armor_rule.py` holds the box to the
+definition on it byte for byte, which this pinned harness cannot yet read). Every text carries
 one fabricated secret (`SECRET`, in a bearer token, a quoted value, a vendor-prefixed key, …), and
 a reading *takes* it when no eight characters of it survive (the NOC's measure). The rounds'
 reproductions are read on every run too (`REPRODUCTIONS`).
@@ -324,8 +327,51 @@ def _json_inside(text: str, depth: int) -> str:
     return text
 
 
+#: A private key's armor (the block's armor rule, #573; the harness's since 0.221.0): its labels,
+#: a public key's and a certificate's among them, which are never taken; what separates its lines,
+#: raw, escaped at any depth, flattened, or a gap of more than one byte; its header lines, the
+#: definition's and others; and what stands around it.
+ARMOR_LABELS = [
+    "PRIVATE KEY",
+    "PRIVATE KEY",
+    "RSA PRIVATE KEY",
+    "EC PRIVATE KEY",
+    "OPENSSH PRIVATE KEY",
+    "ENCRYPTED PRIVATE KEY",
+    "PGP PRIVATE KEY BLOCK",
+    "DSA PRIVATE KEY",
+    "PUBLIC KEY",
+    "CERTIFICATE",
+    "PGP PUBLIC KEY BLOCK",
+    "private key",
+]
+ARMOR_SEPS = ["\n", "\n", "\n", "\r\n", "\\n", "\\\\n", "\\r\\n", "\\r", " ", "\t", "\n\n"]
+ARMOR_SEPS += ["\u00a0", "\u2028", "\x85", "  ", "\n> ", "\n# "]
+ARMOR_HEADERS = [
+    "Proc-Type: 4,ENCRYPTED",
+    "DEK-Info: AES-128-CBC,0A1B2C3D4E5F6071",
+    "Comment: fabricated test key",
+    "Version: GnuPG v2",
+    "Hash: SHA256",
+    "Comment: C:\\new",
+    "Comment:nospace",
+    " Comment: indented",
+    "X-Other: a header the definition does not name",
+    "Comment: -----BEGIN PRIVATE KEY-----",
+]
+ARMOR_BEFORE = ["", "", "msg ", "PRIVATE_KEY=", 'PRIVATE_KEY="', "key: ", "> ", "A PEM is "]
+ARMOR_BEFORE += ['{"key": "', "-----BEGIN PRIVATE KEY-----", "-----END PRIVATE KEY----- "]
+ARMOR_AFTER = ["", "", " next=1", '"', '" next=1', "\\n", "\\n\\n", ". Then prose.", "\n"]
+ARMOR_AFTER += ["-----END PRIVATE KEY-----", " -----BEGIN PRIVATE KEY-----", "=AbCd", "é"]
+_B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+
 _ALL_PIECES = [
     *NAMES,
+    *ARMOR_LABELS,
+    *ARMOR_HEADERS,
+    *ARMOR_BEFORE,
+    *ARMOR_AFTER,
     *MEMBERS,
     *MEMBER_AROUND,
     *MEMBER_STRAYS,
@@ -415,12 +461,64 @@ def _member_text(rng: random.Random) -> str:
     return text
 
 
+def _armor_text(rng: random.Random) -> str:
+    """A private key's armor, whole or cut, with `SECRET` in a line of its body: closed, never
+    closed, never opened, in prose, inside a JSON string, flattened, and long past the reach."""
+    line_length = rng.choice([16, 32, 64, 64, 64, 70, 76])
+    lines = []
+    for _ in range(rng.choice([1, 2, 3, 4, 6, 8, 12])):
+        lines.append("".join(rng.choice(_B64) for _ in range(line_length)))
+    if rng.random() < 0.3:
+        lines.append("".join(rng.choice(_B64) for _ in range(rng.choice([1, 3, 4, 8, 15]))))
+    if rng.random() < 0.15:
+        lines.append(rng.choice(["=AbCd", "=Ab+/", "=AbC=", "=AbCde"]))
+    if rng.random() < 0.08:
+        lines += ["".join(rng.choice(_B64) for _ in range(76)) for _ in range(230)]  # past 16 KiB
+    at = rng.randrange(len(lines))
+    cut = rng.randint(0, len(lines[at]))
+    lines[at] = lines[at][:cut] + SECRET + lines[at][cut:]
+    sep = rng.choice(ARMOR_SEPS)
+    seps = [sep if rng.random() < 0.85 else rng.choice(ARMOR_SEPS) for _ in lines]
+    label = rng.choice(ARMOR_LABELS)
+    end_label = label if rng.random() < 0.85 else rng.choice(ARMOR_LABELS)
+    headers = ""
+    if rng.random() < 0.25:
+        for _ in range(rng.choice([1, 2, 3, 9])):
+            headers += rng.choice(["\n", "\\n", "\r\n", " "]) + rng.choice(ARMOR_HEADERS)
+        headers += rng.choice(["\n", "\n\n", "\\n"])
+    else:
+        headers = sep
+    body = "".join(line + s for line, s in zip(lines, seps, strict=True))
+    secret_at = body.index(SECRET)
+    shape = rng.random()
+    begin, end = f"-----BEGIN {label}-----", f"-----END {end_label}-----"
+    if shape < 0.5:
+        armor = begin + headers + body + end
+    elif shape < 0.7:  # cut after the secret, never inside it
+        armor = begin + headers + body[: rng.randint(secret_at + len(SECRET), len(body))]
+    elif shape < 0.85:  # resumed before the secret
+        armor = body[rng.randint(0, secret_at) :] + end
+    else:
+        armor = begin + " in prose " + body + rng.choice(["", end])
+    text = rng.choice(ARMOR_BEFORE) + armor + rng.choice(ARMOR_AFTER)
+    if rng.random() < 0.25:
+        text = json.dumps({"key": text, "n": 1}, ensure_ascii=rng.random() < 0.5)
+    elif rng.random() < 0.1:
+        text = " ".join(text.split())  # a line a log renderer flattened
+    return text
+
+
 def texts(seed: int, count: int) -> list[str]:
-    """`count` fabricated texts from `seed`, then a tenth as many credential-named JSON members
-    from a stream of their own, so a shape added never moves the texts the checks already read;
-    each holds `SECRET` once."""
+    """`count` fabricated texts from `seed`, then a tenth as many credential-named JSON members,
+    and a tenth as many private keys' armors, each from a stream of its own, so a shape added never
+    moves the texts the checks already read; each holds `SECRET` once."""
     rng, members = random.Random(seed), random.Random(f"member:{seed}")
-    return [_text(rng) for _ in range(count)] + [_member_text(members) for _ in range(count // 10)]
+    armors = random.Random(f"armor:{seed}")
+    return (
+        [_text(rng) for _ in range(count)]
+        + [_member_text(members) for _ in range(count // 10)]
+        + [_armor_text(armors) for _ in range(count // 10)]
+    )
 
 
 #: The rounds' reproductions, read on every run: #510's and #515's lines, the box's stated limits,

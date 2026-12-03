@@ -44,6 +44,7 @@ import hashlib
 import re
 from pathlib import Path
 
+import armor_rule
 import bearer_rule
 import credential_rule
 
@@ -423,6 +424,7 @@ MARKS = {
     "u": "[REDACTED_BC_TOKEN]",
     "k": "[REDACTED_API_KEY]",
     "m": "'<a value the box redacted>'",
+    "p": "[REDACTED_PRIVATE_KEY]",
 }
 
 #: A member's value that is already a marker, the box's, the print site's or the harness's, is left
@@ -596,6 +598,150 @@ def _reread(indent: str, at: str, out: str) -> str:
         "}",
     ]
     return "".join(f"{indent}{line}\n" for line in lines)
+
+
+def _read_on(indent: str, at: str, var: str, may_read_on: str) -> str:
+    """Statements, at `indent`, that set `var` to the text from `at`: a window of 4 KiB, then of
+    64 KiB, then the rest of the line, each only while the window matches `may_read_on`, a superset
+    of every text the reading could still be reading on through at the window's end. So a window
+    that does not match it holds the whole reading, and a reading costs about its own length."""
+    big = WINDOW * 16
+    lines = [
+        f'{var} = slice(scrub_text, {at}, {at} + {WINDOW}) ?? ""',
+        f"if {at} + {WINDOW} < scrub_size && match({var}, r'{may_read_on}') {{",
+        f'    {var} = slice(scrub_text, {at}, {at} + {big}) ?? ""',
+        f"    if {at} + {big} < scrub_size && match({var}, r'{may_read_on}') {{",
+        f'        {var} = slice(scrub_text, {at}) ?? ""',
+        "    }",
+        "}",
+    ]
+    return "".join(f"{indent}{line}\n" for line in lines)
+
+
+def _breaks_after(indent: str, at: str) -> str:
+    """Statements, at `indent`, that move `at` past the escaped line breaks right after it."""
+    return _read_on(indent, at, "armor_tail", armor_rule.BREAKS_MAY_READ_ON) + "".join(
+        f"{indent}{line}\n"
+        for line in (
+            f"armor_breaks = parse_regex(armor_tail, r'\\A(?P<breaks>{armor_rule.ESCAPED_BREAKS})')"
+            " ?? {}",
+            f'{at} = {at} + length(string(armor_breaks.breaks) ?? "")',
+        )
+    )
+
+
+#: How many bytes the closed reading searches from a BEGIN line's first dash: a character is at
+#: most four, so every END line within `MAXIMUM_LENGTH` characters is in it.
+_ARMOR_SEARCH = 4 * armor_rule.MAXIMUM_LENGTH
+
+
+def _armor() -> str:
+    """A private key's armor (basecradle-router#573, `tests/armor_rule.py`): each BEGIN and END
+    line recorded where it stands, then each BEGIN line read forward, closed or open, and each END
+    line read back. Past `scrub_most` of either, the pass has failed."""
+    ii = _I + "        "
+    collect = (
+        f"{_R}if length({{lines}}) >= scrub_most {{{{ scrub_failed = true }}}} else {{{{\n"
+        f"{_R}    {{lines}} = push({{lines}}, [span_at, scrub_pos + length(armor_match.string)])\n"
+        f"{_R}}}}}\n"
+    )
+    limit = armor_rule.MAXIMUM_LENGTH
+    forward = [
+        "for_each(armor_begins) -> |armor_k, armor_line| {",
+        "    if !scrub_failed {",
+        "        armor_from = to_int(get(armor_line, [0]) ?? 0) ?? 0",
+        "        armor_at = to_int(get(armor_line, [1]) ?? 0) ?? 0",
+        "        armor_next = get(armor_begins, [armor_k + 1, 0]) ?? null",
+        "        armor_bound = scrub_size",
+        "        if armor_next != null { armor_bound = to_int(armor_next) ?? scrub_size }",
+        f"        if armor_from + {_ARMOR_SEARCH} < armor_bound {{"
+        f" armor_bound = armor_from + {_ARMOR_SEARCH} }}",
+        "        armor_to = -1",
+        '        armor_close = parse_regex(slice(scrub_text, armor_at, armor_bound) ?? "", '
+        f"r'\\A(?P<before>[\\s\\S]*?)(?P<found>{armor_rule.END})') ?? {{}}",
+        '        armor_found = string(armor_close.found) ?? ""',
+        '        if armor_found != "" {',
+        '            armor_close_to = armor_at + length(string(armor_close.before) ?? "")'
+        " + length(armor_found)",
+        f"            if armor_close_to - armor_from <= {limit}"
+        f' || strlen(slice(scrub_text, armor_from, armor_close_to) ?? "") <= {limit} {{',
+        "                armor_to = armor_close_to",
+        "            }",
+        "        }",
+        "        if armor_to < 0 {",
+        "ARMOR_WINDOW",
+        "            armor_open = parse_regex(armor_window, "
+        f"r'\\A(?P<headers>{armor_rule.HEADERS})(?P<body>{armor_rule.BODY_AFTER})') ?? {{}}",
+        '            armor_body = string(armor_open.body) ?? ""',
+        '            armor_to = armor_at + length(string(armor_open.headers) ?? "")'
+        " + length(armor_body)",
+        '            if armor_body == "" {',
+        "                armor_open = parse_regex(armor_window, "
+        f"r'\\A(?P<body>{armor_rule.BODY_AFTER})') ?? {{}}",
+        '                armor_to = armor_at + length(string(armor_open.body) ?? "")',
+        "            }",
+        "        }",
+        "ARMOR_BREAKS",
+        "ARMOR_ADD",
+        "    }",
+        "}",
+    ]
+    backward = [
+        "for_each(armor_ends) -> |_armor_k, armor_line| {",
+        "    if !scrub_failed {",
+        "        armor_from = to_int(get(armor_line, [0]) ?? 0) ?? 0",
+        "        armor_to = to_int(get(armor_line, [1]) ?? 0) ?? 0",
+        f"        armor_floor = armor_from - {limit}",
+        "        if armor_floor < 0 { armor_floor = 0 }",
+        '        armor_window = slice(scrub_text, armor_floor, armor_from) ?? ""',
+        # A character of more than one byte in the window: the reach is in characters, so the
+        # window is read again from as many bytes back as they could take, and cut at the
+        # character `MAXIMUM_LENGTH` before the END line (`truncate` counts characters).
+        "        if armor_floor > 0 && !match(armor_window, r'\\A[\\x00-\\x7F]*\\z') {",
+        f"            armor_floor = armor_from - {_ARMOR_SEARCH}",
+        "            if armor_floor < 0 { armor_floor = 0 }",
+        '            armor_window = replace(slice(scrub_text, armor_floor, armor_from) ?? "",'
+        " r'\\A', \"\")",
+        "            armor_chars = strlen(armor_window)",
+        f"            if armor_chars > {limit} {{",
+        "                armor_window = slice(armor_window,"
+        f' length(truncate(armor_window, armor_chars - {limit}))) ?? ""',
+        "            }",
+        "        }",
+        f"        armor_back = parse_regex(armor_window, r'{armor_rule.BACK}') ?? {{}}",
+        '        armor_body = string(armor_back.body) ?? string(armor_back.after) ?? ""',
+        "        armor_from = armor_from - length(armor_body)",
+        "ARMOR_BREAKS",
+        "ARMOR_ADD",
+        "    }",
+        "}",
+    ]
+
+    def written(lines: list[str]) -> str:
+        out = ""
+        for line in lines:
+            if line == "ARMOR_WINDOW":
+                out += _read_on(
+                    ii + "            ", "armor_at", "armor_window", armor_rule.OPEN_MAY_READ_ON
+                )
+            elif line == "ARMOR_BREAKS":
+                out += _breaks_after(ii + "        ", "armor_to")
+            elif line == "ARMOR_ADD":
+                out += _add(ii + "        ", "armor_from", "armor_to", "p")
+            else:
+                out += f"{ii}{line}\n"
+        return out
+
+    return (
+        f'{_I}    if contains(scrub_text, "-----") {{\n'
+        f"{ii}armor_begins = []\n"
+        f"{ii}armor_ends = []\n"
+        + _rule(armor_rule.BEGIN, "armor_match", collect.format(lines="armor_begins"), i=ii)
+        + _rule(armor_rule.END, "armor_match", collect.format(lines="armor_ends"), i=ii)
+        + written(forward)
+        + written(backward)
+        + f"{_I}    }}\n"
+    )
 
 
 #: A merged span that holds a credential value reads on at its end, whichever rule's span starts it
@@ -877,6 +1023,7 @@ def _body(only: str | None = None) -> str:
         "bearer": bearer,
         "prefix": prefix,
         "member": member,
+        "armor": _armor(),
     }
     if only is not None:
         rules = {
@@ -884,7 +1031,7 @@ def _body(only: str | None = None) -> str:
             for name, rule in rules.items()
         }
     credential_parity, credential_run = rules.pop("credential")
-    heartbeat, x_api_key, api_key, query, bearer, prefix, member = rules.values()
+    heartbeat, x_api_key, api_key, query, bearer, prefix, member, armor = rules.values()
     credential = (
         f'{_I}    if contains(scrub_text, "=") {{\n'
         f'{_I}        if contains(scrub_text, "\\"") {{\n'
@@ -909,7 +1056,7 @@ def _body(only: str | None = None) -> str:
 {_I}scrub_pos = 0
 {_I}scrub_failed = scrub_size > scrub_longest
 {_I}if !scrub_failed && scrub_text != "" {{
-{credential}{heartbeat}{x_api_key}{api_key}{query}{bearer}{prefix}{member}{_I}}}
+{credential}{heartbeat}{x_api_key}{api_key}{query}{bearer}{prefix}{member}{armor}{_I}}}
 {_I}scrub_parts = []
 {_I}scrub_done = 0
 {_I}scrub_open = -1
@@ -946,7 +1093,17 @@ def _body(only: str | None = None) -> str:
 
 BLOCK = COMMENT + _body() + END
 #: Each rule's statements alone, in the block's frame (the differential's `rules_alone`).
-RULES = ("credential", "heartbeat", "x-api-key", "api_key", "query", "bearer", "prefix", "member")
+RULES = (
+    "credential",
+    "heartbeat",
+    "x-api-key",
+    "api_key",
+    "query",
+    "bearer",
+    "prefix",
+    "member",
+    "armor",
+)
 
 
 def alone(rule: str) -> str:
