@@ -2370,22 +2370,37 @@ Caddy, no database) and has three load-bearing properties:
      a Ruby `=>`, a `('x-api-key', '…')` tuple, any case, `_` for either hyphen, a quote escaped to
      any depth (basecradle-harness#935) — and its value reads on through every header whose label
      it holds, by a repetition in its own pattern, as the harness's `_x_api_key_spans` does
-     (`x-api-key: "x-api-key": "K9…"`). Its separator reads the gap on either side of it
-     (whitespace or control characters, basecradle-router#561), so `x-api-key:<NUL>"K9…"` loses its
-     value. The assignment rule's value may open with a `"` or a quote
-     escaped to any depth (`api_key=\"K9…\"`, basecradle-router#515), a bearer header glued to it
-     (`api_key=KBearer eyJ…`) goes with it (basecradle-router#423, basecradle-harness#866), it
-     reads on through every `api_key=` label it holds, so each label's value is read, and it takes a
+     (`x-api-key: "x-api-key": "K9…"`). Its separator reads the gap on either side of it (whitespace
+     or control characters, basecradle-router#561), so `x-api-key:<NUL>"K9…"` loses its value. **A
+     value its label opened with a quote goes to the quote's close** (basecradle-router#564), in a
+     reading beside the rule's own: `x-api-key: "K9abc K9def"` ships as `x-api-key: [REDACTED]"`,
+     where the value's run alone stopped at its first blank and shipped `K9def"`. The same reading
+     serves `api_key="…"` and `api_key='…'`. The close stays, as the rule's own reading leaves it,
+     so a JSON string the value stands in keeps its own quote. A close stands at a word's end (a
+     blank, `,`, `}`, `)`, `]`, `;`, a record break or the text's end after it, and after any close
+     but a raw `"`'s also a `"` or a backslash, a JSON string's end), so `{"m":"api_key='K9a K9b'"}`
+     and `Client(api_key='K9a K9b')` go whole, and a quote that ends a logfmt value, raw or escaped,
+     never opens one that takes the next field (`msg="set api_key=" next=1`). A quote escaped at any
+     depth closes only at its own depth, the opener's run of backslashes and no other, so a deeper
+     quote is the value's; it never crosses a bare `"`. A quote left open is read as before, to its
+     first blank. **An `api_key=` value that opens with a closed `${…}` goes whole**
+     (basecradle-router#564), the expansion and the rest of its word, in a fourth reading beside the
+     rule's own, as the credential rule's wide run reads one: `api_key=${DEFAULT K9…}` ships as
+     `apiKey=[REDACTED]`. The credential rule never reads it, because `api_key` is lower case. The
+     harness's own rules ship both tails today (`[redacted] K9def"`), so here the box takes more
+     than the definition does. The assignment rule's value may open with a `"` or a quote escaped to
+     any depth (`api_key=\"K9…\"`, basecradle-router#515), a bearer header glued to it
+     (`api_key=KBearer eyJ…`) goes with it (basecradle-router#423, basecradle-harness#866), it reads
+     on through every `api_key=` label it holds, so each label's value is read, and it takes a
      backslash only before another character of the value, never before the quote it escapes, so a
      value inside a JSON string keeps its line JSON. Each label's value reads past a gap after its
-     `=` (whitespace or control characters, line breaks included, basecradle-router#561), taken
-     with it. **A key in a URL's query** (`?token=`, `&key=`,
-     `?access_token=`, `?api_key=`, any case; basecradle-router#516, the harness's `_QUERY`, the
-     web hosts' rule) loses its value to the next `&`, blank or `"`, the label kept
-     (`?token=[REDACTED]`). It reads no gap after its `=` (basecradle-router#561, named): a URL
-     holds no blank, so text after one is not that query's, and a gap there let the value swallow
-     the next `?token=` label and leave its value. (`?api_key=` holds the `api[-_]?key=` label, so
-     that rule reads the gap after it.)
+     `=` (whitespace or control characters, line breaks included, basecradle-router#561), taken with
+     it. **A key in a URL's query** (`?token=`, `&key=`, `?access_token=`, `?api_key=`, any case;
+     basecradle-router#516, the harness's `_QUERY`, the web hosts' rule) loses its value to the next
+     `&`, blank or `"`, the label kept (`?token=[REDACTED]`). It reads no gap after its `=`
+     (basecradle-router#561, named): a URL holds no blank, so text after one is not that query's,
+     and a gap there let the value swallow the next `?token=` label and leave its value.
+     (`?api_key=` holds the `api[-_]?key=` label, so that rule reads the gap after it.)
      - **The bearer header's token is taken whole, quoted or not, and a run of scheme words goes
        with the token after it** (basecradle-router#507, the harness's definition from
        basecradle-harness#929). The scheme word is `bearer` in any case, glued to anything before
@@ -2670,7 +2685,24 @@ The box is the one place every writer passes, so `ai_scrub` carries the rule too
   reading cuts short before an inner name's gap, `A_TOKEN=aB_TOKEN= value`), unless the gap
   reading ends at a name's `=` whose value it has not read, since the pass after would take that
   name and leave its value. Only a field's first 64 values are read for it, so
-  a field however long costs a bounded time; past them it is read as before this rule.
+  a field however long costs a bounded time; past them it is read as before this rule (a value the
+  box has already written as its own, a quoted one, is never one of them). That check reads the gap
+  reading within a window of 4,096 bytes (VRL counts bytes; the print site's is 4,096 characters, so
+  on multi-byte text the box's reads less), which starts past the gap at the first
+  reading's end however long it runs (basecradle-router#566, as the print site's has since #567), so
+  a gap longer than the window never hides the value after it (`A_TOKEN=aB_TOKEN=`, 5,000 blanks,
+  then the value).
+  **The box writes its marker whole, or not at all** (basecradle-router#566). In every other field
+  the gap reading runs on what the first reading left, and that text holds the first reading's own
+  markers. A quote the gap reading opened before a name could close on a marker's opening `'` and
+  end its span inside the marker, which then shipped cut (`DB_SECRET='<a value the box redacted>'
+  value the box redacted>' …`), breaking the NOC's count of the box's marker, whose bytes are a
+  contract (Part 5). So until a field is done, both readings write one character where the box's
+  marker goes, U+FDD0, a noncharacter Unicode reserves for a program's own use. Every later reading
+  reads that character as one whole piece of a word, as the message's pass never reads its own
+  output. At the field's end each one left becomes the marker, and one a later reading took goes
+  with that reading's span. A marker a source wrote is read as it always was. A field that already
+  holds U+FDD0 is read with the marker itself, as before this change.
   An empty value (nothing but a gap to the record's end) is left as it is, except right before a
   record break: the canary's run crosses a break, so the marker stands between the `=` and the
   break, and nothing is taken.
@@ -2801,7 +2833,8 @@ The box is the one place every writer passes, so `ai_scrub` carries the rule too
   character, which no JSON string holds, ends the harness's value and not the box's.
 - **A private key's armor goes whole, whatever names it** (basecradle-router#573), a rule of the
   block, to the fleet's one definition: basecradle-harness `docs/secret-shapes.md` →
-  `private_key_armor` (v0.221.0, basecradle-harness#1039, for basecradle#934). Before it no scrub in
+  `private_key_armor` (v0.221.0, basecradle-harness#1039, for basecradle#934; read through JSON's
+  escapes at v0.223.0, basecradle-harness#1053, basecradle-router#576). Before it no scrub in
   the fleet had the rule: a PEM body on a flattened journal line, its line breaks escaped, passed
   every rule unless a credential's name stood in front of it. An armor line is `-----BEGIN ` or
   `-----END `, a label ending in `PRIVATE KEY` or `PRIVATE KEY BLOCK`, and `-----`; a public key's
@@ -2813,14 +2846,23 @@ The box is the one place every writer passes, so `ai_scrub` carries the rule too
   least 16 base64 characters; **never opened**, the END line, the line beside it of any length (and
   beside an OpenPGP checksum, the line before it too) and each line of at least 16 before them, back
   no further than 16,384 characters. Each takes the escaped line breaks right after it, so inside a
-  JSON string the marker stands before the closing quote. Two shapes the definition reads so, and the
-  box with it (#573, reported for the harness): a body read back that starts just after a JSON escape
-  other than a line break's (`x\t…`, `\u00e9…`, `\/…`) starts on the escape's letter, so a lone
-  backslash stands before the marker and the line is no longer JSON; and a body whose lines hold a
-  `\/` or are separated by a `\t` (an encoder that escapes the slash, PHP's `json_encode` by default)
-  is read forward only to it, so the rest of a key cut before its END line ships. The span ships as
-  `[REDACTED_PRIVATE_KEY]`, or as the credential's marker, the name kept, where it starts where a
-  credential-named value does (`PRIVATE_KEY="-----BEGIN …`). The definition's stated costs are the
+  JSON string the marker stands before the closing quote. **Through JSON's escapes** (v0.223.0,
+  #576; #573 found the two shapes the first release read short): a body character is a base64
+  character or a `/` written escaped after any number of backslashes (`\/`, as PHP's `json_encode`
+  writes every `/` by default), counted once, its backslashes with it; a separator is a gap
+  character or `\n`, `\r`, `\t` or `\f` after any number of backslashes, never `\b`; both hold
+  forward and back, so a key a PHP sender wrote and cut before its END line goes whole. A line read
+  back never starts inside a JSON escape, right after a backslash or right after a `\u` and up to
+  three hexadecimal digits, so the marker never leaves a lone backslash and the line stays JSON:
+  `x\t`, `\u00e9`, `\b` and `\"` before a body are kept whole. Every run of backslashes is read
+  alike, without parity, so after an escaped backslash (`\\MIIE…`) the body's first character is
+  kept, the definition's stated cost. The check reads up to five characters before the reach, as
+  context only, so a key read back to its full reach never splits an escape at its edge
+  (`x\[REDACTED_PRIVATE_KEY]`, true of the first release). No field of the definition moved, so a
+  comparison of its fields reads v0.223.0 as unchanged: the change is in the readings. The span
+  ships as `[REDACTED_PRIVATE_KEY]`, or as the credential's marker, the name kept, where it starts
+  where a credential-named value does (`PRIVATE_KEY="-----BEGIN …`). The definition's stated costs
+  are the
   box's: prose that quotes a BEGIN and an END line loses what stands between them, a BEGIN line
   quoted alone loses itself and each run of 16 or more base64 characters after it, and a lone END
   line loses itself and the word before it. Not matched, as the definition states: an armor with
@@ -2835,7 +2877,8 @@ The box is the one place every writer passes, so `ai_scrub` carries the rule too
   0.61.0, M1). `tests/armor_rule.py` states the definition twice, line by line in Python and as the
   box's patterns; `tests/test_armor_rule.py` holds the box to the Python reading byte for byte, on
   the standing differential's stream of armors and on the shapes at the readings' edges, and the
-  Python reading matched the harness's own `_armor_spans` at v0.221.0 on 20,004 texts (#573).
+  Python reading matched the harness's own `_armor_spans` at v0.221.0 on 20,004 texts (#573) and at
+  v0.223.0 (`ca91da6`) on 108,212 (#576), 31,918 of which v0.223.0 reads otherwise than v0.221.0.
 - **Every field, because a writer chooses far more of the record than its message:** the identifier,
   the `CODE_*` fields, any field it names itself (journald's native protocol takes any upper-case
   name), and, by the binary it runs and the name it gives its process, `_EXE` and `_COMM`. The rule

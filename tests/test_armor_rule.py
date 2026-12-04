@@ -1,6 +1,7 @@
 """A private key's armor in the fleet's scrub (basecradle-router#573).
 
-The definition is basecradle-harness `docs/secret-shapes.md` → `private_key_armor` (v0.221.0), and
+The definition is basecradle-harness `docs/secret-shapes.md` → `private_key_armor` (v0.221.0, read
+through JSON's escapes at v0.223.0, #576), and
 `tests/armor_rule.py` states it twice: line by line in Python (`armor_rule.spans`, the oracle) and
 as the box's patterns. Here the box's reading, run alone by the boxes' Vector, is held to the
 oracle byte for byte on the differential's armor stream and on the shapes the definition names; the
@@ -11,8 +12,10 @@ Vector is required in CI and a skip elsewhere, as in `tests/test_vector_unit.py`
 
 from __future__ import annotations
 
+import itertools
 import json
 import random
+import re
 from pathlib import Path
 
 import pytest
@@ -67,6 +70,28 @@ def test_the_oracle_reads_the_harness_s_gap_and_the_definition_s_fields() -> Non
         "minimum_body_line": 16,
         "header": "(?:Proc-Type|DEK-Info|Comment|Version|Hash|Charset|MessageID)",
     }
+
+
+def test_the_box_s_context_is_exactly_the_places_inside_no_escape() -> None:
+    # `NOT_IN_AN_ESCAPE` is the box's spelling of `_inside_an_escape` over the five characters
+    # before a place (#576): over every five characters of a backslash, a `u`, a digit, a letter
+    # that is one and a letter that is none, it matches exactly where the place is inside none.
+    pattern = re.compile(armor_rule.NOT_IN_AN_ESCAPE)
+    for chars in itertools.product("\\u0Fx", repeat=armor_rule.CONTEXT):
+        text = "".join(chars)
+        inside = armor_rule._inside_an_escape(text, len(text))
+        assert (pattern.fullmatch(text) is None) == inside, text
+
+
+def test_the_oracle_reads_the_escapes_as_the_definition_s_v0_223_0() -> None:
+    # The readings v0.223.0 moved (basecradle-harness#1053), in the router's names: `\t` and `\f`
+    # are separators beside `\n` and `\r`, an escaped `/` is a body character, the escaped line
+    # breaks taken after an armor stay `\n` and `\r`.
+    assert armor_rule.ESCAPED_GAP_LETTERS == "nrtf"
+    assert armor_rule.BODY_UNIT == r"(?:[A-Za-z0-9+/=]|\\+/)"
+    assert armor_rule.CHECKSUM == r"=(?:[A-Za-z0-9+/]|\\+/){4}"
+    assert armor_rule.ESCAPED_BREAKS == r"(?:\\+[nr])*"
+    assert armor_rule.LINE_BREAK == r"(?:\r\n|[\r\n]|\\+r\\+n|\\+[nr])"
 
 
 #: The shapes the definition names, and what the oracle leaves of each (`None`: all of it).
@@ -133,6 +158,32 @@ SHAPES = [
     ("-----BEGIN PRIVATE KEY-----\n" + "A" * 15 + "\nprose", "{m}\n" + "A" * 15 + "\nprose"),
     # Line breaks escaped twice, between the lines and after the body.
     ("-----BEGIN PRIVATE KEY-----\\\\n" + LINE + "\\\\nend", "{m}end"),
+    # Through JSON's escapes (v0.223.0, #576). An escaped `\t` or `\f` separates lines, forward and
+    # back; a `\b` does not. An escaped `/` is a body character, its backslashes with it, counted
+    # once, so a key PHP wrote and cut before its END line goes whole.
+    ("-----BEGIN PRIVATE KEY-----\\t" + LINE + "\\t" + LINE + "\\tmore", "{m}\\tmore"),
+    ("-----BEGIN PRIVATE KEY-----\\f" + LINE + "\\b" + LINE, "{m}\\b" + LINE),
+    (
+        '{"k":"-----BEGIN PRIVATE KEY-----\\n' + LINE[:20] + "\\/" + LINE[20:] + '"}',
+        '{"k":"{m}"}',
+    ),
+    ("-----BEGIN PRIVATE KEY-----\n" + "A\\\\\\/" * 8 + " x", "{m} x"),
+    ("-----BEGIN PRIVATE KEY-----\n" + "A\\/" * 7 + "A x", "{m}\n" + "A\\/" * 7 + "A x"),
+    ("-----BEGIN PRIVATE KEY-----\n" + "A\\/" * 8 + " x", "{m} x"),
+    # A line read back never starts inside a JSON escape, so the line stays JSON: `x\t` and
+    # `\u00e9` are kept whole, as are `\b` and `\"`; after `\\` the body's first character is kept
+    # (the definition's stated cost); a cut `\u00` keeps the character after it; `\\\/` goes with
+    # the line it is glued to.
+    ('{"k": "x\\t' + LINE + '\\n-----END PRIVATE KEY-----"}', '{"k": "x\\t{m}"}'),
+    ('{"k": "caf\\u00e9' + LINE + '\\n-----END PRIVATE KEY-----"}', '{"k": "caf\\u00e9{m}"}'),
+    ('{"k": "\\b' + LINE + '\\n-----END PRIVATE KEY-----"}', '{"k": "\\b{m}"}'),
+    ('{"k": "\\"' + LINE + '\\n-----END PRIVATE KEY-----"}', '{"k": "\\"{m}"}'),
+    ('{"k": "\\\\' + LINE + '\\n-----END PRIVATE KEY-----"}', '{"k": "\\\\M{m}"}'),
+    ('{"k": "\\u00' + LINE + '\\n-----END PRIVATE KEY-----"}', '{"k": "\\u00M{m}"}'),
+    ('{"k": "\\\\\\/' + LINE + '\\n-----END PRIVATE KEY-----"}', '{"k": "{m}"}'),
+    # An escaped line break between lines is still read across, and a line under the least before
+    # it is not: the body starts past that break.
+    ("a\\n" + LINE + "\\n" + LINE + "\\n-----END PRIVATE KEY-----", "a\\n{m}"),
 ]
 
 
@@ -145,13 +196,31 @@ def test_the_oracle_reads_the_definition_s_shapes(text: str, want: str | None) -
 
 #: Shapes at the readings' edges, each read by the box exactly as by the oracle.
 EDGES = [
-    # Two shapes the definition reads so, the harness's own reading checked on each (#573): a body
-    # read back from just after a JSON escape other than a line break's starts on the escape's
-    # letter, and a body whose lines hold a `\/` or are separated by a `\t` is read only to it.
+    # The two shapes #573 found the definition read short, read through at v0.223.0 (#576): a body
+    # read back from just after a JSON escape other than a line break's, and a body whose lines
+    # hold a `\/` or are separated by a `\t`.
     '{"k": "x\\t' + LINE + '\\n-----END PRIVATE KEY-----"}',
     '{"k": "caf\\u00e9' + LINE + '\\n-----END PRIVATE KEY-----"}',
     '{"k":"-----BEGIN PRIVATE KEY-----\\n' + LINE[:20] + "\\/" + LINE[20:] + '"}',
     "-----BEGIN PRIVATE KEY-----\\t" + LINE + "\\tmore",
+    # The reach's edge in a run of escapes (#576): a key read back to its full reach can stop
+    # right after a backslash, and the window's context keeps the line from starting there. Each
+    # run is shifted so the floor falls at every place in its unit.
+    *(
+        "x" * pad + unit * (16384 // len(unit) + 3) + tail
+        for unit in ("\\/", "\\\\\\/", "\\u00e9", "\\\\u00e9", "\\t", "A\\/", "\\\\")
+        for pad in range(7)
+        for tail in (
+            "AAAAAAAAAAAAAAAAAAAA\\n-----END PRIVATE KEY-----",
+            "\\n-----END PRIVATE KEY-----",
+        )
+    ),
+    # The context is in characters too: a character of more than one byte at the floor.
+    "é" * 3 + ("\\u00e9" + "A" * 26) * 600 + "\\n-----END PRIVATE KEY-----",
+    "\u2028\\" + "/A" * 9000 + "\\n-----END PRIVATE KEY-----",
+    # A body read back to the text's start: blanks stand before it, inside no escape.
+    "u00e9" + LINE + "\\n-----END PRIVATE KEY-----",
+    "9" + LINE + "\\n-----END PRIVATE KEY-----",
     # The reach is in characters: an armor of more than 16,384 bytes and no more characters is
     # read closed; one of more characters is read forward and back instead.
     "-----BEGIN PRIVATE KEY-----\n"
@@ -197,12 +266,14 @@ def test_the_box_reads_the_definition_s_shapes_as_the_oracle_does(
 def test_the_box_reads_every_armor_of_the_corpus_as_the_oracle_does(
     vector: str, tmp_path: Path
 ) -> None:
-    # The differential's armor stream at CI's seed and three more: byte for byte, every span the
-    # oracle takes the box takes, and nothing else.
+    # The differential's two armor streams, as written and as a JSON writer escapes them (#576), at
+    # CI's seed and three more: byte for byte, every span the oracle takes the box takes, and
+    # nothing else.
     texts = []
     for seed in (sd.SEED, 1, 2, 3):
-        rng = random.Random(f"armor:{seed}")
+        rng, escaped = random.Random(f"armor:{seed}"), random.Random(f"armor-escaped:{seed}")
         texts += [sd._armor_text(rng) for _ in range(sd.LINES // 10)]
+        texts += [sd._armor_escaped_text(escaped) for _ in range(sd.LINES // 10)]
     taken = sum(SECRET not in armor_rule.redact(text, MARK) for text in texts)
     assert taken > len(texts) // 2  # it reads armors, not only what no reading takes
     differ = [
@@ -218,8 +289,9 @@ def test_the_whole_block_takes_every_secret_the_definition_takes(
 ) -> None:
     # A server must redact at least what the definition does: beside every other rule, the
     # armor's spans are in the union, so no secret the oracle takes ships.
-    rng = random.Random(f"armor:{sd.SEED}")
+    rng, escaped = random.Random(f"armor:{sd.SEED}"), random.Random(f"armor-escaped:{sd.SEED}")
     texts = [sd._armor_text(rng) for _ in range(sd.LINES // 10)] + EDGES
+    texts += [sd._armor_escaped_text(escaped) for _ in range(sd.LINES // 10)]
     texts = [text for text in texts if SECRET not in armor_rule.redact(text, MARK)]
     left = [
         (text, got)

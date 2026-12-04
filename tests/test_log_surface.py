@@ -359,9 +359,11 @@ def test_every_rule_of_the_block_runs_for_every_writer() -> None:
     # beside them (#561): the credential rule's run and its wide run, `x-api-key`, two of
     # `api_key=`, the bearer header's two readings and the member, the member's gap reading last
     # of them; then the armor's BEGIN lines and its END lines (#573), recorded where they stand.
+    # #564 adds three readings beside their rules' own: `x-api-key`'s quoted value, and `api_key=`'s
+    # closed expansion and quoted value.
     # (Neither parity pass is counted: each writes an output of its own, `scrub_parity` and
     # `scrub_parity_gap`, so neither opens its line with `replace_with`.)
-    assert len(starts) == 21, len(starts)
+    assert len(starts) == 24, len(starts)
     assert "(?P<member_0>" in source[starts[-3].start() : source.index("\n", starts[-3].start())]
     armor_guard = " " * indent + 'if contains(scrub_text, "-----") {\n'
     assert source.count(armor_guard) == 1

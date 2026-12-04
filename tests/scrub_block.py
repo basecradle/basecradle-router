@@ -193,11 +193,14 @@ assert HEARTBEAT.startswith(r"(?P<url>(?:https?://\S*)?/heartbeat/\S+)(?P<after>
 #: any depth of escaping (basecradle-harness#935), and a value that reads on through every header
 #: whose label it holds, as `_x_api_key_spans` does, by a repetition in its own pattern.
 #: Its separator, and each bearer scheme word in its value, read `blank` after it.
+def x_name(blank: str) -> str:
+    """The header's name and its separator, before the blank and the quote its value may open
+    with."""
+    return rf"""(?i:x[-_]api[-_]?key)(?:\\*["\x27]{blank}*(?:=>|[:=,])|{blank}*(?::|=>))"""
+
+
 def x_label(blank: str) -> str:
-    return (
-        rf"""(?i:x[-_]api[-_]?key)(?:\\*["\x27]{blank}*(?:=>|[:=,])|{blank}*(?::|=>))"""
-        rf"""{blank}*(?:b?\\*["\x27])?"""
-    )
+    return rf"""{x_name(blank)}{blank}*(?:b?\\*["\x27])?"""
 
 
 X_RUN = r"""[^\s"\x27&\\]"""
@@ -216,6 +219,64 @@ def x_api_key(blank: str) -> str:
 X_LABEL = x_label(BLANK)
 X_API_KEY = x_api_key(BLANK)
 X_API_KEY_GAP = x_api_key(GAP)
+
+#: A value its label opened with a quote (#564), the reading beside a header's or an assignment's
+#: own: the quote's text to its matching close, blanks included, as the bearer rule reads a token a
+#: quote opens, so the value is taken whole. It is read only where the quote closes, and the close
+#: is captured (`QUOTE_CLOSES`, with the character after it) and left out of the span, as the rules'
+#: own readings leave it, so a JSON string the value stands in keeps its own quote. A close stands
+#: at a word's end: a blank, a `,`, a `}`, a `)`, a `]`, a `;`, a record break or the text's end
+#: after it, and after any close but a raw `"`'s also a `"` or a backslash, the end of a JSON string
+#: the value stands in (`{"m":"api_key='K9a K9b'"}`). So a quote that ends a logfmt value
+#: (`msg="set api_key=" next=1`, raw or escaped) never opens one that takes the next field. A raw
+#: `"` reads JSON's escapes; a `'` and an escaped quote never cross a bare `"`, the line's own. An
+#: escaped quote closes only at its own depth: a quote escaped by exactly the opener's run of
+#: backslashes, `2**d - 1` at depth `d` as the member rule counts them, while a deeper one is the
+#: value's (a run of backslashes is read whole, so no shorter run can stand in for the close).
+_ENDS = r"\x20\t,})\];" + BRK
+_RAW_END = rf"(?:[{_ENDS}]|\z)"
+_END = rf'(?:[{_ENDS}"]|\\|\z)'
+#: The depths of escaping an escaped quote is read at, as the member rule's (`2**d - 1`).
+_QUOTE_DEPTHS = (1, 2, 3, 4)
+
+
+def _escaped_quoted(quote: str, name: str, depth: int) -> str:
+    run = 2**depth - 1
+    # Never a bare `"`, the line's own, and never the quote itself after a shorter run.
+    keep = rf'[^"\\{BRK}]' if quote == '"' else rf'[^{quote}"\\{BRK}]'
+    return (
+        rf"\\{{{run}}}{quote}(?:{keep}|\\+{keep}|\\{{{run + 1},}}{quote})*"
+        rf"(?P<{name}{depth}>\\{{{run}}}{quote}{_END})"
+    )
+
+
+QUOTED_VALUE = (
+    r'(?:"(?:[^"\\' + BRK + r"]|\\[^" + BRK + r'])*(?P<close_dq>"' + _RAW_END + ")"
+    r"|\x27(?:[^\x27" + '"' + r"\\" + BRK + r"]|\\+[^\x27" + '"' + r"\\" + BRK + r"])*"
+    r"(?P<close_sq>\x27"
+    + _END
+    + ")"
+    + "".join("|" + _escaped_quoted('"', "close_edq", d) for d in _QUOTE_DEPTHS)
+    + "".join("|" + _escaped_quoted(r"\x27", "close_esq", d) for d in _QUOTE_DEPTHS)
+    + ")"
+)
+#: The closes a quoted value's match holds, one of them, in VRL.
+QUOTE_CLOSES = " ?? ".join(
+    f"string({{m}}.{name})"
+    for name in (
+        "close_dq",
+        "close_sq",
+        *(f"close_edq{d}" for d in _QUOTE_DEPTHS),
+        *(f"close_esq{d}" for d in _QUOTE_DEPTHS),
+    )
+)
+
+
+def x_api_key_quoted(blank: str) -> str:
+    return f"{x_name(blank)}{blank}*b?{QUOTED_VALUE}"
+
+
+X_API_KEY_QUOTED = x_api_key_quoted(GAP)
 
 #: An `api[-_]?key=` value (the box's own query value too), and a key in a URL's query
 #: (basecradle-router#516, F1: the harness's `_QUERY`, the web hosts' rule): one value reading.
@@ -255,6 +316,16 @@ API_KEY_GAP = api_key(f"{GAP}*", GAP)
 #: The labels' gap with whitespace after a scheme word, as the block that first read the gap (#562)
 #: read it: a third reading, so the box never takes less than that block did.
 API_KEY_LABEL_GAP = api_key(f"{GAP}*", BLANK)
+#: A value that opens with a closed parameter expansion (#564), a fourth reading: the expansion
+#: whole, blanks inside it included (`api_key=${DEFAULT K9…}`), then the rest of its word, as the
+#: credential rule's wide run reads one (`_EXPANSION`). The run alone stops at the expansion's first
+#: blank, and the credential rule never reads a lower-case name.
+API_KEY_EXPANSION = (
+    f'(?i)(?P<label>{API_LABEL}){GAP}*(?:{KEPT}|(?:\\\\*")?(?-i:{_EXPANSION}){API_RUN}*)'
+)
+#: A value the label opened with a quote (#564), a fifth reading: the quote's text to its close
+#: (`QUOTED_VALUE`), as the `x-api-key` header's is read. The run alone stops at its first blank.
+API_KEY_QUOTED = f"(?i)(?P<label>{API_LABEL}){GAP}*(?:{KEPT}|{QUOTED_VALUE})"
 QUERY = (
     "(?i)(?P<label>[?&](?:api[-_]?key|access[-_]?token|token|key)=)"
     f"(?:{KEPT}|{GLUED_MARKER}|{API_VALUE})"
@@ -633,6 +704,9 @@ def _breaks_after(indent: str, at: str) -> str:
 #: How many bytes the closed reading searches from a BEGIN line's first dash: a character is at
 #: most four, so every END line within `MAXIMUM_LENGTH` characters is in it.
 _ARMOR_SEARCH = 4 * armor_rule.MAXIMUM_LENGTH
+#: How many bytes before the reading back's floor hold its `CONTEXT` characters whole: four a
+#: character, and three more for one the slice cuts in two (#576).
+_CONTEXT_BYTES = 4 * armor_rule.CONTEXT + 3
 
 
 def _armor() -> str:
@@ -708,8 +782,19 @@ def _armor() -> str:
         f' length(truncate(armor_window, armor_chars - {limit}))) ?? ""',
         "            }",
         "        }",
-        f"        armor_back = parse_regex(armor_window, r'{armor_rule.BACK}') ?? {{}}",
-        '        armor_body = string(armor_back.body) ?? string(armor_back.after) ?? ""',
+        # The `CONTEXT` characters before the window's floor, read only to say whether a line
+        # starting at the floor would start inside a JSON escape (#576): the text's own, from
+        # enough bytes back to hold that many characters whole, or blanks before its start.
+        "        armor_floor = armor_from - length(armor_window)",
+        f"        armor_context_from = armor_floor - {_CONTEXT_BYTES}",
+        "        if armor_context_from < 0 { armor_context_from = 0 }",
+        f'        armor_context = "{" " * armor_rule.CONTEXT}"'
+        ' + replace(slice(scrub_text, armor_context_from, armor_floor) ?? "", r\'\\A\', "")',
+        "        armor_context = slice(armor_context,"
+        f' length(truncate(armor_context, strlen(armor_context) - {armor_rule.CONTEXT}))) ?? ""',
+        "        armor_back = parse_regex(armor_context + armor_window,"
+        f" r'{armor_rule.BACK}') ?? {{}}",
+        '        armor_body = string(armor_back.body) ?? ""',
         "        armor_from = armor_from - length(armor_body)",
         "ARMOR_BREAKS",
         "ARMOR_ADD",
@@ -939,25 +1024,39 @@ def _body(only: str | None = None) -> str:
         + _rule(HEARTBEAT, "hb", heartbeat_body, i=_I + "        ")
         + f"{_I}    }}\n"
     )
+    x_api_key_body = f"{_R}span_to = scrub_pos + length(header.string)\n"
     x_api_key = _both(
-        X_API_KEY,
-        X_API_KEY_GAP,
+        X_API_KEY, X_API_KEY_GAP, "header", x_api_key_body + _add(_R, "span_at", "span_to", "x")
+    ) + _rule(
+        X_API_KEY_QUOTED,
         "header",
-        f"{_R}span_to = scrub_pos + length(header.string)\n" + _add(_R, "span_at", "span_to", "x"),
+        x_api_key_body
+        + f'{_R}span_to = span_to - length({QUOTE_CLOSES.format(m="header")} ?? "")\n'
+        + _add(_R, "span_at", "span_to", "x"),
     )
-    api_key = _both(
-        API_KEY,
-        API_KEY_GAP,
-        API_KEY_LABEL_GAP,
-        "assignment",
+    api_key_body = (
         f"{_R}if assignment.kept == null {{\n"
         f"{_R}    span_from = span_at\n"
         f'{_R}    span_label = span_at + length(string(assignment.label) ?? "")\n'
         f'{_R}    label_key = slice("000000000" + to_string(span_label), -9) ?? ""\n'
         f'{_R}    if (get(scrub_spans, [label_key, 1]) ?? "") == "c" {{ span_from = span_label }}\n'
         f"{_R}    span_to = scrub_pos + length(assignment.string)\n"
-        + _add(_R + "    ", "span_from", "span_to", "a")
-        + f"{_R}}}\n",
+        "QUOTE_CLOSE" + _add(_R + "    ", "span_from", "span_to", "a") + f"{_R}}}\n"
+    )
+    api_key = _both(
+        API_KEY,
+        API_KEY_GAP,
+        API_KEY_LABEL_GAP,
+        API_KEY_EXPANSION,
+        "assignment",
+        api_key_body.replace("QUOTE_CLOSE", ""),
+    ) + _rule(
+        API_KEY_QUOTED,
+        "assignment",
+        api_key_body.replace(
+            "QUOTE_CLOSE",
+            f'{_R}    span_to = span_to - length({QUOTE_CLOSES.format(m="assignment")} ?? "")\n',
+        ),
     )
     query = _rule(
         QUERY,

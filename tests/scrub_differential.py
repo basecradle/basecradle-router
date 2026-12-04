@@ -508,16 +508,75 @@ def _armor_text(rng: random.Random) -> str:
     return text
 
 
+#: What stands right before an armor's body inside a JSON string (#576, the definition at the
+#: harness's 0.223.0): escapes other than a line break's, whose letter or digits a line read back
+#: never starts on, an escaped slash, which is a body character, and plain text.
+ARMOR_ESCAPED_BEFORE = ["", "x\t", "\u00e9", "\b", '"', "\\", "/", "caf", "x ", "\u2028", "\x00"]
+#: What joins an armor's lines before a writer escapes them: `\t` and `\f` are separators written
+#: escaped, beside `\n` and `\r`; a backspace is none.
+ARMOR_ESCAPED_SEPS = ["\n", "\n", "\t", "\f", "\r\n", "\b", " "]
+
+
+def _php(value: object) -> str:
+    """`value` as PHP's `json_encode` writes it by default: every `/` escaped."""
+    return json.dumps(value).replace("/", "\\/")
+
+
+def _armor_escaped_text(rng: random.Random) -> str:
+    """A private key's armor as a JSON writer escapes it (#576): its lines joined by a separator
+    the writer escapes, a `/` written `\\/` (PHP), one to three JSON strings deep, an escape right
+    before the body read back, whole, cut, resumed, and long past the reach, so the reach can fall
+    anywhere in an escape."""
+    line_length = rng.choice([16, 17, 32, 64, 64, 76])
+    lines = []
+    for _ in range(rng.choice([1, 2, 3, 6, 12])):
+        lines.append("".join(rng.choice(_B64 + "///") for _ in range(line_length)))
+    if rng.random() < 0.15:
+        lines += [
+            "".join(rng.choice(_B64) for _ in range(76)) for _ in range(rng.randint(200, 230))
+        ]
+    if rng.random() < 0.3:
+        lines.append("".join(rng.choice(_B64) for _ in range(rng.choice([1, 2, 4, 15]))))
+    if rng.random() < 0.1:
+        lines.append(rng.choice(["=Ab/d", "=AbCd", "=/+/A"]))
+    at = rng.randrange(len(lines))
+    cut = rng.randint(0, len(lines[at]))
+    lines[at] = lines[at][:cut] + SECRET + lines[at][cut:]
+    sep = rng.choice(ARMOR_ESCAPED_SEPS)
+    body = "".join(
+        line + (sep if rng.random() < 0.9 else rng.choice(ARMOR_ESCAPED_SEPS)) for line in lines
+    )
+    secret_at = body.index(SECRET)
+    begin, end = "-----BEGIN PRIVATE KEY-----", "-----END PRIVATE KEY-----"
+    shape = rng.random()
+    if shape < 0.35:
+        armor = begin + sep + body + end
+    elif shape < 0.6:  # cut after the secret, never inside it
+        armor = begin + sep + body[: rng.randint(secret_at + len(SECRET), len(body))]
+    else:  # resumed before the secret, an escape right before it
+        armor = rng.choice(ARMOR_ESCAPED_BEFORE) + body[rng.randint(0, secret_at) :] + end
+    value: object = {
+        "k": rng.choice(["", "x", "x\\"]) + armor + rng.choice(["", "\n", "\\"]),
+        "n": 1,
+    }
+    for _ in range(rng.choice([1, 1, 1, 2, 3])):
+        writer = rng.choice([json.dumps, _php, lambda v: json.dumps(v, ensure_ascii=False)])
+        value = writer(value)
+    return str(value)
+
+
 def texts(seed: int, count: int) -> list[str]:
     """`count` fabricated texts from `seed`, then a tenth as many credential-named JSON members,
-    and a tenth as many private keys' armors, each from a stream of its own, so a shape added never
-    moves the texts the checks already read; each holds `SECRET` once."""
+    a tenth as many private keys' armors, and a tenth as many armors as a JSON writer escapes them,
+    each from a stream of its own, so a shape added never moves the texts the checks already read;
+    each holds `SECRET` once."""
     rng, members = random.Random(seed), random.Random(f"member:{seed}")
-    armors = random.Random(f"armor:{seed}")
+    armors, escaped = random.Random(f"armor:{seed}"), random.Random(f"armor-escaped:{seed}")
     return (
         [_text(rng) for _ in range(count)]
         + [_member_text(members) for _ in range(count // 10)]
         + [_armor_text(armors) for _ in range(count // 10)]
+        + [_armor_escaped_text(escaped) for _ in range(count // 10)]
     )
 
 

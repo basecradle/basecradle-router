@@ -325,7 +325,7 @@ VALUE_GAP = (
 )
 
 #: How far past a value the gap reading is read to say whether it reaches farther: a reading that
-#: reaches the window's end is farther.
+#: reaches the window's end is farther. In bytes, as VRL counts (the print site's is in characters).
 FARTHER_WINDOW = 4096
 
 #: How many of a field's values are read for whether the gap reading reaches farther. Each check
@@ -336,11 +336,28 @@ FARTHER_CHECKS = 64
 #: After a name's `=` that ends a gap reading: a gap and then a value its own reading takes.
 _AFTER_AN_UNREAD_NAME = r"\A" + GAP + "+[^" + GAP[1:-1] + ",}]"
 
+#: Any character but a gap's: where the gap at a first reading's end ends, so the farther check's
+#: window starts past it, however long it runs (#566, the print site's `logfmt._reaches_farther`).
+NOT_GAP = "[^" + GAP[1:]
+
+#: What the first reading and the gap reading write where the box's marker goes, until the field is
+#: done (#566): one character, so a later reading reads the box's marker as one whole piece and can
+#: never open or close a quote on it, as the message's pass never reads its own output. U+FDD0 is a
+#: noncharacter, which Unicode reserves for a program's own use; no reading treats it as anything
+#: but a character of a word. It is written back as the marker at the field's end, and a field that
+#: already holds one is read with the marker itself, as before.
+OWN = "\\u{FDD0}"
+BOX = "'<a value the box redacted>'"
+
 BLOCK = (
     COMMENT
     + f"""      scrubbed = map_values(., recursive: true) -> |value| {{
           text = string(value) ?? ""
           if is_string(value) && contains(text, "=") {{
+              # Where the box's marker goes, one character until the field is done (#566), so no
+              # later reading opens or closes a quote on a marker the box wrote and cuts it.
+              own = "{OWN}"
+              if contains(text, own) {{ own = "{BOX}" }}
               # Only a field that holds a `"` has a parity to read: the rest skip the pass.
               parity = text
               if contains(text, "\\"") {{
@@ -348,7 +365,7 @@ BLOCK = (
                       if segment.value == null || includes(["\\"'<a redacted value>'\\"", "\\"'<a value the box redacted>'\\""], segment.value) {{
                           segment.string
                       }} else {{
-                          (string(segment.head) ?? "") + "'<a value the box redacted>'"
+                          (string(segment.head) ?? "") + own
                       }}
                   }}
               }}
@@ -365,9 +382,16 @@ BLOCK = (
                   taken_from = taken_at + length(taken_pre) + length(taken_name)
                   taken_at = taken_at + length(assignment.string)
                   taken_farther = 0
-                  if assignment.kept == null && taken_checks < {FARTHER_CHECKS} {{
+                  # A value the parity pass wrote as the box's own is as kept as a marker: it
+                  # has nothing farther to read and never spends a check (#566).
+                  if assignment.kept == null && taken_value != own && taken_checks < {FARTHER_CHECKS} {{
                       taken_checks = taken_checks + 1
-                      taken_window = slice(parity, taken_from, taken_from + length(taken_value) + {FARTHER_WINDOW}) ?? ""
+                      # The window starts past the gap at the first reading's end, however long it
+                      # runs, so a gap longer than the window never hides the value after it (#566).
+                      taken_rest = length(parity)
+                      taken_found = find(parity, r'{NOT_GAP}', taken_from + length(taken_value))
+                      if taken_found != null {{ taken_rest = to_int(taken_found) }}
+                      taken_window = slice(parity, taken_from, taken_rest + {FARTHER_WINDOW}) ?? ""
                       taken_gap = parse_regex(taken_window, r'(?x)\\A(?P<gap>{VALUE_GAP})') ?? {{}}
                       taken_reach = string(taken_gap.gap) ?? ""
                       # A reading that ends at a name's `=` with a gap and a value after it has not
@@ -381,7 +405,7 @@ BLOCK = (
                   if assignment.kept != null || taken_farther > length(taken_value) || match(taken_value, r'\\A{GAP}+\\z') {{
                       assignment.string
                   }} else {{
-                      taken_pre + taken_name + "'<a value the box redacted>'" + (string(assignment.quote_end) ?? string(assignment.record_break) ?? "")
+                      taken_pre + taken_name + own + (string(assignment.quote_end) ?? string(assignment.record_break) ?? "")
                   }}
               }}
               # The gap reading (#561), on what the first left: a value past a gap after a name's
@@ -392,17 +416,20 @@ BLOCK = (
                       if segment.value == null || includes(["\\"'<a redacted value>'\\"", "\\"'<a value the box redacted>'\\""], segment.word) {{
                           segment.string
                       }} else {{
-                          (string(segment.head) ?? "") + "'<a value the box redacted>'"
+                          (string(segment.head) ?? "") + own
                       }}
                   }}
               }}
-              replace_with(gapped, r'{RUN_GAP}') -> |assignment| {{
+              field_done = replace_with(gapped, r'{RUN_GAP}') -> |assignment| {{
                   if assignment.kept != null {{
                       assignment.string
                   }} else {{
-                      (string(assignment.name) ?? "") + "'<a value the box redacted>'" + (string(assignment.quote_end) ?? string(assignment.record_break) ?? "")
+                      (string(assignment.name) ?? "") + "{BOX}" + (string(assignment.quote_end) ?? string(assignment.record_break) ?? "")
                   }}
               }}
+              # Each marker the box wrote, whole or taken whole by a later reading (#566).
+              if own != "{BOX}" {{ field_done = replace(field_done, own, "{BOX}") }}
+              field_done
           }} else {{
               value
           }}
