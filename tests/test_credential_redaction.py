@@ -717,3 +717,89 @@ def test_a_gap_longer_than_the_window_never_hides_the_value_after_it(gap: str, c
         out = log_fields(detail=text)
         assert "secrettoken1" not in out, out[-80:]
         assert "secrettoken1" not in "".join(quoted(text))
+
+
+# --- every marker whole (#578) --------------------------------------------------------------------
+
+#: The issue's two shapes (#578): a quote the gap reading opens before a name ran into the marker
+#: the first reading wrote for that name, closed on its opening `'`, and the marker's tail shipped
+#: behind the gap reading's own (`A_TOKEN='<a redacted value>' redacted value>' next=1`).
+CUT_MARKER_SHAPES = [
+    "A_TOKEN=\n'q B_TOKEN=fabricatedSecret01 next=1",
+    "A_TOKEN= 'q B_TOKEN=fabricatedSecret01 next=1",
+]
+
+_MARKER_HEAD, _MARKER_TAIL = REDACTED_VALUE[:6], REDACTED_VALUE[-8:]
+
+
+def whole(text: str) -> bool:
+    """Whether every piece of the marker in ``text`` stands in a whole marker, and no
+    :data:`logfmt.OWN` the first reading wrote is left."""
+    count = text.count(REDACTED_VALUE)
+    return (
+        text.count(_MARKER_HEAD) == count
+        and text.count(_MARKER_TAIL) == count
+        and logfmt.OWN not in text
+    )
+
+
+def _before_578(text: str) -> str:
+    """The print site as it read before #578: the first reading wrote the marker itself."""
+    return logfmt._redacted(logfmt._redacted(text, gap=False), gap=True)
+
+
+@pytest.mark.parametrize("text", CUT_MARKER_SHAPES)
+def test_a_quote_the_gap_reading_opens_never_cuts_a_marker(text: str, canary) -> None:
+    # The quote opened before `B_TOKEN=` runs to the text's end, as a quote left open does, and
+    # takes the first reading's marker with it whole: one marker, directly after the first name.
+    assert not whole(_before_578(text))
+    assert redact_credentials(text) == "A_TOKEN='<a redacted value>'"
+    lines = [log_fields(detail=text), bounded(text), *quoted(text), *translate(tool_run(text))]
+    assert all(whole(line) for line in lines), lines
+    assert not any("fabricatedSecret01" in line for line in lines), lines
+    assert silent(canary, *lines)
+
+
+def test_a_marker_the_first_reading_wrote_is_kept_as_a_marker_is() -> None:
+    # The first reading's character is read where it stands as its marker is: the whole value, so
+    # nothing after it is read on from it, a word after a tab included (#578).
+    for text, redacted in [
+        ('A_TOKEN="a b"\tz next=1', "A_TOKEN='<a redacted value>'\tz next=1"),
+        ("A_TOKEN= 'q'B_TOKEN=x next=1", "A_TOKEN='<a redacted value>' next=1"),
+        ("A_TOKEN= B_TOKEN=x next=1", "A_TOKEN='<a redacted value>' next=1"),
+    ]:
+        assert redact_credentials(text) == _before_578(text) == redacted, text
+
+
+def test_a_text_that_holds_the_first_readings_character_is_read_with_the_marker() -> None:
+    # As before #578, and the character itself is left as it stands.
+    for text in CUT_MARKER_SHAPES:
+        held = f"{text} {logfmt.OWN}"
+        assert redact_credentials(held) == _before_578(held)
+        assert redact_credentials(held).endswith(f" {logfmt.OWN}")
+    assert (
+        redact_credentials(f"A_TOKEN=x {logfmt.OWN}")
+        == f"A_TOKEN='<a redacted value>' {logfmt.OWN}"
+    )
+
+
+def test_no_writer_ever_ships_a_cut_marker(canary) -> None:
+    # Seeded fuzz over names, gaps, quotes left open and closed, scheme words and record breaks:
+    # every marker a writer ships is whole, no line is one the canary reads, and the fuzz holds
+    # texts the reading before #578 cut a marker in.
+    rng = random.Random(578)
+    pieces = [
+        "A_TOKEN=", "B_TOKEN=", "DB_PASSWORD=", "x,", " ", "  ", "\t", "\xa0", "\x1b", "\x00",
+        "\n", "\r\n", "\u2028", "'q ", "`q ", '"q ', "$(q ", "'q'", "abc", "Bearer ", "Bearer\n",
+        "x\t", ",", "}", "=", "next=1", "y" * 9,
+        # The issue's shape, weighted: a gap after a name, then a quote left open before a name.
+        "A_TOKEN= ", "A_TOKEN=\n", "'q ", "`q ", "B_TOKEN=abc ",
+    ]  # fmt: skip
+    cut_before = 0
+    for _ in range(6000):
+        text = "".join(rng.choice(pieces) for _ in range(rng.randint(1, 16)))
+        cut_before += not whole(_before_578(text))
+        lines = [redact_credentials(text), log_fields(error=text), bounded(text), *quoted(text)]
+        assert all(whole(line) for line in lines), (text, lines)
+        assert silent(canary, *lines), (text, lines)
+    assert cut_before >= 40, cut_before

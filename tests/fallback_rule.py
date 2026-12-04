@@ -27,6 +27,10 @@ measures the whole string, so one `gsub` search an assignment and one `splits` a
 text's length each (#505). The redaction reads many assignments a search (`redactor`) and the
 records are cut by literal splits (`CUT`); both write exactly what the program before them wrote
 (`BEFORE_JQ`), which the suite holds by a seeded fuzz.
+
+Every marker is written whole, as the translator writes it (#578): the first reading writes `$o`,
+`logfmt.OWN`, where its marker goes, and the gap reading keeps it as it keeps a marker, writing the
+marker over it where it stands (`OWN_CHOICE`, `KEPT`).
 """
 
 # ruff: noqa: E501 — `PROGRAM` is one shell line of the shipped script.
@@ -45,6 +49,7 @@ from basecradle_router.logfmt import (
     CREDENTIAL_TAIL,
     CREDENTIAL_WORDS,
     LEAD_OPENERS,
+    OWN,
     RECORD_BREAKS,
     REDACTED_VALUE,
     SCHEME_WORD,
@@ -180,9 +185,13 @@ GAP_ALONE = f"{GAP_RUN}*(?={VALUE_GAP}*+(?:[,}}]|\\\\z))"
 TO_A_NAME = f"{CLOSED_PIECE}*+{A_NAMES_EQ}"
 
 #: A marker where the canary's run would end after it is the whole value (`logfmt._MARKER_ENDS`),
-#: after the gap it opens with (#561), a name's or an inner name's alike.
+#: after the gap it opens with (#561), a name's or an inner name's alike: the marker, or `$o`, what
+#: the first reading wrote in its place (`logfmt.OWN`, #578). `$o` is known only when the program
+#: runs, so a pattern that holds it is written with `OWN_SLOT` where it goes, and passed to `redact`
+#: as a jq expression that joins its pieces with `$o` (`with_own`).
 MARKER = jq(REDACTED_VALUE)
-KEPT = f"{MARKER}(?=[{jq(chr(9) + CANARY_VALUE_STOPS + _BREAK_CHARS)}]|\\\\z)"
+OWN_SLOT = "\x00own\x00"
+KEPT = f"(?:{MARKER}|{OWN_SLOT})(?=[{jq(chr(9) + CANARY_VALUE_STOPS + _BREAK_CHARS)}]|\\\\z)"
 KEPT_MARKER = f"{OPENING_GAP}{KEPT}"
 
 #: One item: the closed pieces up to an inner name's `=` (and its value's tabs) or to the end of a
@@ -252,10 +261,16 @@ SPAN = 65536
 
 
 def redactor(
-    units: int = UNITS, gap: int = GAP, *, name: str = "redact", keep_gaps: bool = False
+    units: int = UNITS,
+    gap: int = GAP,
+    *,
+    name: str = "redact",
+    keep_gaps: bool = False,
+    marker: str = "$r",
 ) -> str:
     """The jq `redact($body)` (or `name`): what `GSUB` writes, with up to `units` assignments read
-    per search; with `keep_gaps`, a value of gap characters alone left as it is (`GSUB_FIRST`).
+    per search, `marker` (a jq variable) over each value; with `keep_gaps`, a value of gap
+    characters alone left as it is (`GSUB_FIRST`).
 
     A search runs on the rest of the text, so every reading sees all that follows, as `gsub`'s
     did, and the rest starts where `gsub`'s next search would. The rest cannot see the character
@@ -289,10 +304,12 @@ def redactor(
         + "] | min else $k end), out: [$t[:$m.offset], ($c[]"
         + (
             ' | if .name == "g" then .string else .string as $s | ($s | index("=")) as $e'
-            f' | if ($s[$e + 1:] | test("{GAPS_ALONE}")) then $s else $s[:$e + 1], $r end end)]}}'
+            f' | if ($s[$e + 1:] | test("{GAPS_ALONE}")) then $s else $s[:$e + 1], {marker} end end)]}}'
             " end;"
             if keep_gaps
-            else ' | if .name == "g" then .string else (.string | .[:index("=") + 1]), $r end)]} end;'
+            else ' | if .name == "g" then .string else (.string | .[:index("=") + 1]), '
+            + marker
+            + " end)]} end;"
         )
         + " .out[], if .t == null then break $done else empty end)] | add;"
     )
@@ -318,7 +335,7 @@ CUT = (
 GSUB = 'def redact($body): gsub("(?<n>" + $n + ")" + $body; "\\(.n)\\($r)");'
 GSUB_FIRST = (
     'def redact_first($body): gsub("(?<n>" + $n + ")(?<v>" + $body + ")";'
-    f' if (.v | test("{GAPS_ALONE}")) then "\\(.n)\\(.v)" else "\\(.n)\\($r)" end);'
+    f' if (.v | test("{GAPS_ALONE}")) then "\\(.n)\\(.v)" else "\\(.n)\\($o)" end);'
 )
 SPLITS = (
     f'"{jq(RECORD_BREAKS)}" as $b | sub("(?:" + $b + ")\\\\z"; "") | splits($b)'
@@ -327,16 +344,28 @@ SPLITS = (
 )
 
 
+def with_own(pattern: str) -> str:
+    """`pattern` as a jq expression, `$o` where it holds `OWN_SLOT`."""
+    return '"' + pattern.replace(OWN_SLOT, '" + $o + "') + '"'
+
+
+#: What the first reading writes where the marker goes (#578): `logfmt.OWN`, or the marker itself
+#: when the reply already holds that character, as the translator chooses (`logfmt._read_twice`).
+#: `index` finds it past a NUL, which a C string search would stop at.
+OWN_CHOICE = f'(if index("{jq(OWN)}") then $r else "{jq(OWN)}" end) as $o'
+
+
 def program_jq(
     units: int = UNITS, gap: int = GAP, *, redaction: str | None = None, cut: str = CUT
 ) -> str:
     """The fallback's program, reading `units` assignments per search (or by `redaction`)."""
+    first = redactor(units, gap, name="redact_first", keep_gaps=True, marker="$o")
     return (
         'fromjson? | select(type == "object" and .type == "result") | .result | strings'
-        f' | "{CREDENTIAL_NAME}" as $n | "{MARKER}" as $r'
-        f" | {redaction or redactor(units, gap, name='redact_first', keep_gaps=True)}"
+        f' | "{CREDENTIAL_NAME}" as $n | "{MARKER}" as $r | {OWN_CHOICE}'
+        f" | {redaction or first}"
         f" {'' if redaction else redactor(units, gap)}"
-        f' redact_first("{VALUE_PLAIN}") | redact("{VALUE}") | redact("{RUN}") | {cut}'
+        f' redact_first("{VALUE_PLAIN}") | redact({with_own(VALUE)}) | redact("{RUN}") | {cut}'
     )
 
 

@@ -356,6 +356,13 @@ _AGREED = "\n".join(
         "I_TOKEN=\n  secretsecret9 next=1 | J_TOKEN=Bearer\neyJabc next=2",
         "K_TOKEN=x,L_TOKEN= secretsecret next=1 | M_TOKEN= '<a redacted value>' twice",
         "N_TOKEN= ,x next=1 | O_TOKEN=\t\u2028\tsecretsecret next=2 | P_TOKEN=Bearer \x00eyJ x",
+        # A quote the gap reading opens before a name never cuts the marker the first reading
+        # wrote for it (#578): the marker is one piece of the quote, and the quote's span goes
+        # whole. A reply that already holds U+FDD0 is read with the marker itself, as before.
+        "A_TOKEN=\n'q B_TOKEN=fabricatedSecret01 next=1",
+        "A_TOKEN= 'q B_TOKEN=fabricatedSecret01 next=1",
+        "A_TOKEN= 'q B_TOKEN=x\tz next=1 | C_TOKEN= `q D_TOKEN=x next=2",
+        "A_TOKEN= 'q B_TOKEN=fabricatedSecret01 next=1 \ufdd0",
         "",
         "The rest of the reply.",
     ]
@@ -369,7 +376,7 @@ def fallback_quoted(reply: str) -> list[str]:
     from basecradle_router import claude_stream, logfmt
 
     def reading(text: str) -> str:
-        return logfmt._redacted(logfmt._redacted(text, gap=False, farther=False), gap=True)
+        return logfmt._read_twice(text, farther=False)
 
     translator_reading = claude_stream.redact_credentials
     claude_stream.redact_credentials = reading
@@ -451,7 +458,7 @@ def test_the_fallback_reads_scheme_words_as_the_translator_does(tmp_path: Path) 
 _GAP_PIECES = [
     "A_TOKEN=", "DB_PASSWORD=", "x,", " ", "  ", "\t", "\t ", "\xa0", "\x1b", "\x00", "\n",
     "\r\n", "\n  ", "\r", "\u2028", "Bearer", "Bearer ", "abc", "y" * 9,
-    ",", "}", "'q'", "x\t", "=",
+    ",", "}", "'q'", "x\t", "=", "B_TOKEN=",
 ]  # fmt: skip
 
 
@@ -484,6 +491,48 @@ def test_the_fallback_reads_a_gap_before_a_value_as_the_translator_does(seed: in
             assert out[at : at + len(lines)] == lines, repr(reply)
             at += len(lines)
     assert out == expected
+
+
+#: The pieces of a fuzzed reply around a quote the gap reading opens before a name (#578): a gap
+#: after a name, a single quote or a backquote left open, and the words a value is read from. No
+#: record break, and no `"` or `$(` left open: there the fallback's one-level reading is the
+#: degraded one, which is not this rule's.
+_WHOLE_PIECES = [
+    "A_TOKEN=", "B_TOKEN=", "DB_PASSWORD=", "x,", " ", "  ", "\t", "\xa0", "\x1b", "'q ", "`q ",
+    "'q'", "abc", "y" * 9, "Bearer ", "Bearer\t", "x\t", ",", "}", "=", "next=1",
+    "A_TOKEN= ", "B_TOKEN=abc ",
+]  # fmt: skip
+
+
+@needs_jq
+@pytest.mark.parametrize("seed", [578, 579])
+def test_the_fallback_writes_every_marker_whole_as_the_translator_does(seed: int) -> None:
+    # Seeded fuzz, 3,000 replies, read by the shipped program in one jq run: the two spellings
+    # agree, every marker the fallback writes is whole, and the fuzz holds replies the reading
+    # before #578 cut a marker in.
+    import fallback_rule
+    from basecradle_router import logfmt
+    from test_credential_redaction import whole
+
+    rng = random.Random(seed)
+    replies = [
+        "".join(rng.choice(_WHOLE_PIECES) for _ in range(rng.randint(1, 16))) for _ in range(3_000)
+    ]
+    jq = shutil.which("jq")
+    assert jq
+    out = subprocess.run(
+        [jq, "-R", "-r", fallback_rule.PROGRAM_JQ],
+        input="".join(json.dumps({"type": "result", "result": r}) + "\n" for r in replies),
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.split("\n")[:-1]
+    assert out == [line for reply in replies for line in fallback_quoted(reply)]
+    assert all(whole(line) for line in out)
+    before = [
+        logfmt._redacted(logfmt._redacted(r, gap=False, farther=False), gap=True) for r in replies
+    ]
+    assert sum(not whole(text) for text in before) >= 20
 
 
 @needs_jq

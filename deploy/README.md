@@ -2702,7 +2702,11 @@ The box is the one place every writer passes, so `ai_scrub` carries the rule too
   reads that character as one whole piece of a word, as the message's pass never reads its own
   output. At the field's end each one left becomes the marker, and one a later reading took goes
   with that reading's span. A marker a source wrote is read as it always was. A field that already
-  holds U+FDD0 is read with the marker itself, as before this change.
+  holds U+FDD0 is read with the marker itself, as before this change. The print site and
+  `wake-runner`'s `jq` fallback write their own marker whole the same way (basecradle-router#578):
+  their first reading writes U+FDD0, their gap reading writes the marker over it where it stands, as
+  over a marker it keeps, and takes it whole into any value that runs over it, and a text that
+  already holds one is read with the marker itself.
   An empty value (nothing but a gap to the record's end) is left as it is, except right before a
   record break: the canary's run crosses a break, so the marker stands between the `=` and the
   break, and nothing is taken.
