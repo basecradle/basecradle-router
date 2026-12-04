@@ -12,13 +12,19 @@ With `--spans` after the two arguments it writes, for each text, what each of th
 takes on its own, which the differential's table reads to say which rule a difference is in.
 
 The wheel's bytes must hash to `sha256` before anything in it runs. Only two modules of it run,
-`_observability` and the one sibling it imports, served from the verified zip; the package's
-`__init__` (which imports every adapter and the platform SDK) is never executed, and nothing is
-installed. So the harness is a pinned, verified input to the suite and never a dependency of the
-router: it is not in `uv.lock`, and nothing here reaches the box (`uv sync --locked` installs the
-development group there).
+`_redaction` (the harness's scrub since its rules moved out of `_observability`) and the one
+sibling it imports, `_secret`, served from the verified zip with the package's data files beside
+them: `_redaction` reads its rules from `data/secret-shapes.json` through `importlib.resources`,
+and the loader answers that the documented way, with a resource reader over the same verified zip.
+The package's `__init__` (which imports every adapter and the platform SDK) is never executed, and
+nothing is installed. So the harness is a pinned, verified input to the suite and never a
+dependency of the router: it is not in `uv.lock`, and nothing here reaches the box (`uv sync
+--locked` installs the development group there).
 
-Standard library only, so it runs under any interpreter with no environment of its own.
+Standard library only, so it runs under any interpreter with no environment of its own. It reads
+with its environment emptied (`main`): the harness's `scrub` also blanks the value of every
+credential-named environment variable (`_value_spans`), and a reading that changed with the machine
+running it would be no pin.
 """
 
 from __future__ import annotations
@@ -26,9 +32,11 @@ from __future__ import annotations
 import hashlib
 import importlib.abc
 import importlib.machinery
+import importlib.resources.abc
 import importlib.util
 import io
 import json
+import os
 import sys
 import types
 import zipfile
@@ -38,7 +46,9 @@ PACKAGE = "basecradle_harness"
 
 class _WheelModules(importlib.abc.MetaPathFinder, importlib.abc.Loader):
     """Serves `basecradle_harness` as an empty package and its top-level modules from one verified
-    wheel, nothing else (the NOC's loader for the same wheel, `harness_price._WheelModules`)."""
+    wheel, nothing else (the NOC's loader for the same wheel, `harness_price._WheelModules`), and
+    the package's data files through `get_resource_reader`, the loader's documented answer to
+    `importlib.resources.files`."""
 
     def __init__(self, wheel: zipfile.ZipFile) -> None:
         self._wheel = wheel
@@ -61,6 +71,10 @@ class _WheelModules(importlib.abc.MetaPathFinder, importlib.abc.Loader):
             return None
         return importlib.util.spec_from_loader(fullname, self, is_package=member == "")
 
+    def get_resource_reader(self, fullname: str) -> importlib.resources.abc.TraversableResources:
+        """The package's files, read out of the verified zip (`_WheelResources`)."""
+        return _WheelResources(self._wheel)
+
     def create_module(self, spec: importlib.machinery.ModuleSpec) -> None:
         return None
 
@@ -74,8 +88,19 @@ class _WheelModules(importlib.abc.MetaPathFinder, importlib.abc.Loader):
         exec(compile(source, module.__file__, "exec"), module.__dict__)  # noqa: S102
 
 
+class _WheelResources(importlib.resources.abc.TraversableResources):
+    """`basecradle_harness`'s files as the verified zip holds them: what `importlib.resources`
+    serves `_redaction` when it reads `data/secret-shapes.json`."""
+
+    def __init__(self, wheel: zipfile.ZipFile) -> None:
+        self._wheel = wheel
+
+    def files(self) -> zipfile.Path:
+        return zipfile.Path(self._wheel, f"{PACKAGE}/")
+
+
 def load(wheel_path: str, sha256: str) -> types.ModuleType:
-    """The harness's `_observability`, from the wheel at `wheel_path` once its bytes hash to
+    """The harness's `_redaction`, from the wheel at `wheel_path` once its bytes hash to
     `sha256`."""
     with open(wheel_path, "rb") as handle:
         body = handle.read()
@@ -84,24 +109,38 @@ def load(wheel_path: str, sha256: str) -> types.ModuleType:
         raise SystemExit(f"{wheel_path} hashes to {got}, not the pinned {sha256}")
     wheel = zipfile.ZipFile(io.BytesIO(body))  # the bytes just verified, never the path again
     sys.meta_path.insert(0, _WheelModules(wheel))
-    return importlib.import_module(f"{PACKAGE}._observability")
+    return importlib.import_module(f"{PACKAGE}._redaction")
 
 
-def rule_spans(observability: types.ModuleType, text: str) -> dict[str, list[list[int]]]:
+def rule_spans(redaction: types.ModuleType, text: str) -> dict[str, list[list[int]]]:
     """What each of the harness's rules takes of `text` on its own: the spans `scrub` merges
-    (`_observability.scrub`, which names its five rules and reads them so). These are the module's
-    private names at the pinned release, so a harness roll that renames one fails here, loudly."""
-    o = observability
-    values = {start for start, _ in o._credential_spans(text)}
+    (`_redaction._spans`, in its order) and the two readings it adds over them (`_added`: a
+    private key's armor, and a credential's quoted value read across lines). These are the module's
+    private names at the pinned release, so a harness roll that renames one fails here, loudly.
+
+    The agent's configured secrets (`_value_spans`) are not a rule here: `main` empties the
+    environment first, so there are none."""
+    r = redaction
+    values: set[int] = set()
+    credential = []
+    for _, start, end in r._assignments(text):
+        values.add(start)
+        if end > start:
+            credential.append((start, end))
     spans = {
-        "credential": [s for s in o._credential_spans(text) if s[1] > s[0]],
-        "heartbeat": [o._heartbeat_span(m) for m in o._HEARTBEAT_RUN.finditer(text)],
-        "x-api-key": list(o._literal_spans(o._X_API_KEY, text, values)),
-        "query": list(o._literal_spans(o._QUERY, text, values)),
-        "api_key": list(o._literal_spans(o._API_KEY, text, values)),
-        "bearer": list(o._bearer_spans(text)),
-        "prefix": [m.span() for m in o._PREFIX_RULES.finditer(text) if not o._is_word(m)],
-        "member": list(o._member_spans(text)),
+        "credential": credential,
+        "heartbeat": [r._heartbeat_span(m) for m in r._HEARTBEAT_RUN.finditer(text)],
+        "x-api-key": list(r._literal_spans(r._X_API_KEY, text, values)),
+        "query": list(r._literal_spans(r._QUERY, text, values)),
+        "api_key": list(r._literal_spans(r._API_KEY, text, values)),
+        "quoted-x-api-key": list(r._whole_value_spans(r._QUOTED_X_API_KEY, text, values)),
+        "quoted-api_key": list(r._whole_value_spans(r._QUOTED_API_KEY, text, values)),
+        "expanded-api_key": list(r._whole_value_spans(r._EXPANDED_API_KEY, text, values)),
+        "member": list(r._member_spans(text)),
+        "bearer": list(r._bearer_spans(text)),
+        "prefix": [m.span() for m in r._PREFIX_RULES.finditer(text) if not r._is_word(m)],
+        "armor": list(r._armor_spans(text)),
+        "quoted": list(r._quoted_spans(text, values)),
     }
     return {name: [list(span) for span in found] for name, found in spans.items()}
 
@@ -110,15 +149,16 @@ def main() -> None:
     if len(sys.argv) not in (3, 4) or sys.argv[3:] not in ([], ["--spans"]):
         raise SystemExit("usage: harness_scrub.py <wheel> <sha256> [--spans]")
     wheel_path, sha256 = sys.argv[1], sys.argv[2]
-    observability = load(wheel_path, sha256)
+    os.environ.clear()  # no configured secret: the harness's reading of the text alone
+    redaction = load(wheel_path, sha256)
     texts = json.load(sys.stdin)
     if sys.argv[3:] == ["--spans"]:
-        json.dump([rule_spans(observability, text) for text in texts], sys.stdout)
+        json.dump([rule_spans(redaction, text) for text in texts], sys.stdout)
         return
     json.dump(
         {
-            "scrub": [observability.scrub(text) for text in texts],
-            "credentials": [observability.redact_credentials(text) for text in texts],
+            "scrub": [redaction.scrub(text) for text in texts],
+            "credentials": [redaction.redact_credentials(text) for text in texts],
         },
         sys.stdout,
     )

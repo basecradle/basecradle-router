@@ -79,8 +79,8 @@ from basecradle_router.logfmt import redact_credentials  # noqa: E402
 #: The harness release the fleet runs (the NOC's inventory pin), and its wheel's sha256 as PyPI
 #: publishes it. Move both with the fleet's harness roll; CI downloads exactly this file
 #: (ci.yml → "Fetch the Harness's Scrub"), and `tests/harness_scrub.py` refuses any other bytes.
-HARNESS_VERSION = "0.198.4"
-HARNESS_WHEEL_SHA256 = "ba0741a2302ccf97b122679324e6ebe6bde903b6d10813ce628bef421ed49aa1"
+HARNESS_VERSION = "0.225.0"
+HARNESS_WHEEL_SHA256 = "680a40806b2fe352cdfa78b8be8281ae32ce0b391081588c248502ef9352efa1"
 
 # --- the secret ----------------------------------------------------------------------------------
 
