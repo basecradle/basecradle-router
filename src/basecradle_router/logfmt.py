@@ -220,9 +220,12 @@ _GAP_ONLY = re.compile(_GAP_CLASS + "+")
 #: the canary's own stops, or at a record break, since no record holds a run across one.
 _CANARY_RUN = re.compile("[^" + re.escape(CANARY_VALUE_STOPS + _BREAK_CHARS) + "]*")
 
-#: The same run in a text that holds :data:`OWN` where a marker goes (#578), ending at it, as the
-#: canary's run ends inside the marker, at its space: the run never reads on from a marker.
-_CANARY_RUN_TO_OWN = re.compile("[^" + re.escape(CANARY_VALUE_STOPS + _BREAK_CHARS + OWN) + "]*")
+#: The same run in a text that holds :data:`OWN` where a marker goes (#578): one that reaches it
+#: takes it and ends there, as the canary's run ends inside the marker, at its space; so a value the
+#: run carries to it takes the marker whole, and the run never reads on from a marker.
+_CANARY_RUN_TO_OWN = re.compile(
+    "[^" + re.escape(CANARY_VALUE_STOPS + _BREAK_CHARS + OWN) + "]*" + re.escape(OWN) + "?"
+)
 
 #: The characters that end an unquoted shell word: the shell's blanks and its newline.
 _SHELL_BLANKS = " \t\n"
@@ -234,6 +237,71 @@ _NAME_END = re.compile("(?:" + "|".join(CREDENTIAL_WORDS) + f")(?:{CREDENTIAL_TA
 _NAME_END_REACH = max(len(word) for word in CREDENTIAL_WORDS) + len(CREDENTIAL_TAIL) + 1
 
 
+#: The runs of backslashes an escaped double quote is read after, ``2**d - 1`` at depth ``d``: what
+#: a JSON writer leaves before a quote it escapes, once and up to three times over (#580). The
+#: fleet's depths: the harness's ``_QUOTE_DEPTHS``, and the box's ``api[-_]?key=`` and ``x-api-key``
+#: readings (#564).
+_ESCAPED_QUOTE_RUNS = frozenset(2**depth - 1 for depth in (1, 2, 3, 4))
+
+#: What may follow an escaped quote's close, so that it closes there: a word's end (a blank, a
+#: ``,``, ``}``, ``)``, ``]`` or ``;``, a record break) or the close of the string it stands in (a
+#: ``"`` or a backslash), as the fleet reads a close after any opener but a raw ``"`` (#564).
+_ESCAPED_CLOSE_ENDS = frozenset(' \t,})];"\\' + _BREAK_CHARS)
+
+#: What an escaped quote's piece never holds (#580): a record break, a bare ``"``, and what opens a
+#: context in the shell word outside every quote (``'``, a backquote, ``(``, which ``$'`` and ``$(``
+#: begin with; ``${`` is the other), so that reading never reads on past the piece's close.
+_ESCAPED_SHUT = frozenset("\"'`(" + _BREAK_CHARS)
+
+
+def _escaped_quote_end(text: str, at: int) -> int | None:
+    """Where the piece an escaped double quote opens at ``at`` ends, past its close; or ``None``
+    when nothing opens there (#580).
+
+    A whole run of ``2**d - 1`` backslashes (no backslash before it) and a ``"`` opens a
+    JSON-escaped piece at depth ``d``, and a quote after exactly that run closes it, where a word's
+    end or the string's close follows. Inside it, a backslash run before anything but a quote is the
+    piece's, and so is a quote escaped deeper than its own (an odd run longer than the opener's). It
+    never crosses a bare ``"``, the line's own, a quote escaped less deeply, or a record break; nor
+    anything the shell word would open there (:data:`_ESCAPED_SHUT`, ``${``, a quote after an even
+    run): so the shell word, read as before #580, only ever ends inside the piece at a blank the
+    piece crosses, and leaves its close where the piece does, and the value is never shorter than
+    before. One that meets any of them before its close opens nothing, and the backslash is read as
+    an escape, as before. A run's tail opens nothing (``\\\\\\"`` is no depth-1 quote after an
+    escaped backslash), so every place a piece of a depth opens stops every reading of that depth:
+    each place is crossed by at most one failed reading per depth, and the reading is linear, in a
+    backtracking engine too."""
+    if at and text[at - 1] == "\\":
+        return None
+    n = len(text)
+    j = at
+    while j < n and text[j] == "\\":
+        j += 1
+    run = j - at
+    if run not in _ESCAPED_QUOTE_RUNS or j >= n or text[j] != '"':
+        return None
+    j += 1
+    while j < n:
+        c = text[j]
+        if c in _ESCAPED_SHUT or text.startswith("${", j):
+            return None
+        if c != "\\":
+            j += 1
+            continue
+        k = j
+        while k < n and text[k] == "\\":
+            k += 1
+        if k < n and text[k] == '"':
+            if k - j > run and (k - j) % 2:
+                j = k + 1  # a quote escaped deeper than its own: the piece's
+                continue
+            if k - j == run and (k + 1 == n or text[k + 1] in _ESCAPED_CLOSE_ENDS):
+                return k + 1
+            return None
+        j = k  # a run before no quote: the piece's
+    return None
+
+
 def _shell_word_end(text: str, start: int) -> tuple[int, bool]:
     """Where the shell word from ``start`` ends: at a blank outside every quote, or the end.
 
@@ -243,10 +311,15 @@ def _shell_word_end(text: str, start: int) -> tuple[int, bool]:
     tab outside every quote: the backslash is then the word's last character, since the canary's
     run crosses the tab and a scheme word after it is the value's, #502's review). Only a
     space, a tab or a newline ends an unquoted word, as in the shell, so no other character can cut
-    a value short. A quote or a substitution still open at a record break ends there: it is prose
-    (an apostrophe, a markdown backquote) far more often than a value that spans lines, and read
-    on it would hide the rest of a reply. Iterative, with its own stack, so no depth of nesting can
-    exhaust the interpreter's.
+    a value short. Outside every quote, a JSON-escaped double quote (``\\"``, at any of the fleet's
+    depths) opens a piece that goes to its close (:func:`_escaped_quote_end`, #580), so a value a
+    JSON writer escaped (``API_KEY=\\"a b\\"``) goes whole; the word goes on after the close, as a
+    shell word, so a ``"`` there (the close of the string the piece stands in) opens a quote, as
+    before, and the record after it goes with the value: never shorter than before. A piece that
+    never closes, or that holds what the word would open, opens nothing. A quote or a
+    substitution still open at a record break ends there: it is prose (an apostrophe, a markdown
+    backquote) far more often than a value that spans lines, and read on it would hide the rest of
+    a reply. Iterative, with its own stack, so no depth of nesting can exhaust the interpreter's.
 
     The word also ends just past a credential name's ``=`` that stands outside every quote and
     substitution in it (``x,DB_PASSWORD=…``), and then says so: the rest of the word is that name's
@@ -273,6 +346,9 @@ def _shell_word_end(text: str, start: int) -> tuple[int, bool]:
                 stack.pop()
             i += 1
         elif c == "\\":
+            if not top and (escaped := _escaped_quote_end(text, i)) is not None:
+                i = escaped
+                continue
             if not top and text.startswith("\t", i + 1):
                 # A backslash before a tab is the word's last character (#502's review).
                 return i + 1, False
@@ -524,11 +600,12 @@ def redact_credentials(text: str) -> str:
     """``text`` with every credential-named assignment's value replaced by :data:`REDACTED_VALUE`.
 
     The name stays. The value (:func:`_value_end`) is every shell word it reaches from the
-    character after the ``=`` (:func:`_shell_word_end`), so a quoted value or a ``"$(…)"`` goes
-    whole, and the canary's own run, so whatever the canary would read as the value is gone in every
-    record the text is written into, a prose line that keeps a tab included. It reaches across a tab
-    after a lead word (#502), past a bearer scheme word to its token (#497: any word ending in one,
-    #510), and into the value of a credential name standing in it outside a quote (#504's review).
+    character after the ``=`` (:func:`_shell_word_end`), so a quoted value, a ``"$(…)"`` or a value
+    a JSON writer escaped (``\\"a b\\"``, #580) goes whole, and the canary's own run, so whatever
+    the canary would read as the value is gone in every record the text is written into, a prose
+    line that keeps a tab included. It reaches across a tab after a lead word (#502), past a
+    bearer scheme word to its token (#497: any word ending in one, #510), and into the value of a
+    credential name standing in it outside a quote (#504's review).
     A gap of whitespace or control characters before a value, line breaks included, is the value's
     and is taken with it, so the marker stands directly after the name (#561): read by a second
     reading after the first, on what the first left. A word of prose after ``NAME= `` is the

@@ -363,6 +363,14 @@ _AGREED = "\n".join(
         "A_TOKEN= 'q B_TOKEN=fabricatedSecret01 next=1",
         "A_TOKEN= 'q B_TOKEN=x\tz next=1 | C_TOKEN= `q D_TOKEN=x next=2",
         "A_TOKEN= 'q B_TOKEN=fabricatedSecret01 next=1 \ufdd0",
+        "A_TOKEN= 'q B_TOKEN=fabricatedSecret01 next=1 \x00 \ufdd0",
+        # A JSON-escaped value goes whole, at every depth, or opens nothing where it holds what the
+        # shell word opens on (#580).
+        '{"m":"API_KEY=\\"a b\\"","n":"keep"} | {"cmd": "export API_KEY=\\"K9abc\\"", "rc": 0}',
+        '{"cmd": "export OPENAI_API_KEY=\\"K9abc K9def\\"", "rc": 0, "note": "keep this"}',
+        'A_TOKEN=\\\\\\"a b\\\\\\" x | B_TOKEN=\\"a b\\",x next=1 | C_TOKEN=\\"a b next=1',
+        'D_TOKEN=\\"a b\\"c d | E_TOKEN=\\"a \\\\\\"b\\\\\\" c\\" next=1 | F_TOKEN=\\"a "b\\" c',
+        'G_TOKEN=\\"a ${b} c\\" next=1 | H_TOKEN=\\"a (b) c\\" n=1 | I_TOKEN=\\"a $b c\\" n=1',
         "",
         "The rest of the reply.",
     ]
@@ -535,6 +543,40 @@ def test_the_fallback_writes_every_marker_whole_as_the_translator_does(seed: int
     assert sum(not whole(text) for text in before) >= 20
 
 
+#: The pieces of a fuzzed reply around a JSON-escaped value (#580): escaped quotes at every depth,
+#: the closes a word's end follows, and the words a value is read from. No bare `"` and no record
+#: break, where the fallback's one-level reading is the degraded one, and no reply ends in a lone
+#: backslash, which the fallback leaves and the translator reads (both as before #580).
+_ESCAPED_PIECES = [
+    "A_TOKEN=", "API_KEY=", "x,", " ", '\\"', '\\\\\\"', "\\" * 7 + '"', ",", "}", "]", ";",
+    "abc", "y" * 9, "\\", "\\n", "\t", "Bearer ", "'q'", "next=1",
+]  # fmt: skip
+
+
+@needs_jq
+@pytest.mark.parametrize("seed", [580, 581])
+def test_the_fallback_reads_a_json_escaped_value_as_the_translator_does(seed: int) -> None:
+    # Seeded fuzz, 3,000 replies, read by the shipped program in one jq run: wherever an escaped
+    # quote opens a piece, closes it or opens nothing, the two spellings agree.
+    import fallback_rule
+
+    rng = random.Random(seed)
+    replies = [
+        "".join(rng.choice(_ESCAPED_PIECES) for _ in range(rng.randint(1, 16))) + " end"
+        for _ in range(3_000)
+    ]
+    jq = shutil.which("jq")
+    assert jq
+    out = subprocess.run(
+        [jq, "-R", "-r", fallback_rule.PROGRAM_JQ],
+        input="".join(json.dumps({"type": "result", "result": r}) + "\n" for r in replies),
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.split("\n")[:-1]
+    assert out == [line for reply in replies for line in fallback_quoted(reply)]
+
+
 @needs_jq
 @pytest.mark.parametrize(
     ("run", "left"),
@@ -644,7 +686,8 @@ def test_a_search_that_exhausts_the_retry_limit_is_made_again_for_fewer(tmp_path
         ("x", 3_000_000),  # a plain character, the first piece tried: no retry at all
         ("\\x", 350_000),  # an escape, the piece tried last
         ("\t", 3_000_000),  # tabs, read possessively: a gap before `after`, which is the value's
-        ("SE=", 130_000),  # the costliest: under the some 430,000 the program's comment states
+        ("SE=", 130_000),  # a costly one: some 440,000 characters exhaust it
+        ('\\"a\\\\', 75_000),  # the costliest: under the some 400,000 the program's comment states
     ],
 )
 def test_one_value_of_millions_of_characters_stays_under_the_retry_limit(

@@ -2719,7 +2719,10 @@ The box is the one place every writer passes, so `ai_scrub` carries the rule too
   `tests/test_vector_unit.py`): the close of the quoted value an assignment sits in, a `,` or `}`, a
   record break, and a single-quoted piece meeting a bare `"` all end a value; a substitution is read
   one level deep, with no quote tracked inside it; a bare `(` left open is an ordinary character;
-  `\"` opens a JSON-escaped piece where a shell would read a literal quote; and a tab is part of a
+  `\"` opens a JSON-escaped piece even where no close follows at a word's end (the print site, since
+  basecradle-router#580, opens one only where it closes there, at any of the fleet's depths, and
+  only where it holds nothing a shell word opens on, so a value is never shorter than its shell
+  reading; elsewhere it reads a literal quote, as a shell does); and a tab is part of a
   word, as it is of the canary's run, where the print site crosses one only after a lead word (so
   after a quoted value holding a blank, the box takes the word after the tab, and a double-quoted
   value glued after a tab goes with the word by parity). A

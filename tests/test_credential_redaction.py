@@ -771,6 +771,21 @@ def test_a_marker_the_first_reading_wrote_is_kept_as_a_marker_is() -> None:
         assert redact_credentials(text) == _before_578(text) == redacted, text
 
 
+def test_a_run_that_carries_a_value_to_the_first_readings_character_takes_it_whole() -> None:
+    # A word no lead reading crosses a tab from, so the canary's run carries the value on, to the
+    # character where a later name's marker went: the value takes it whole, never ends before it
+    # and leaves it in the line (#578's review).
+    for text, redacted in [
+        (
+            "A_TOKEN= x(a'b')\tB_TOKEN=fabricatedSecret01 next=1",
+            "A_TOKEN='<a redacted value>' next=1",
+        ),
+        ("A_TOKEN=\nx(a'b')\tB_TOKEN=abc", "A_TOKEN='<a redacted value>'"),
+    ]:
+        assert redact_credentials(text) == redacted, text
+        assert redact_credentials(redacted) == redacted
+
+
 def test_a_text_that_holds_the_first_readings_character_is_read_with_the_marker() -> None:
     # As before #578, and the character itself is left as it stands.
     for text in CUT_MARKER_SHAPES:
@@ -791,7 +806,7 @@ def test_no_writer_ever_ships_a_cut_marker(canary) -> None:
     pieces = [
         "A_TOKEN=", "B_TOKEN=", "DB_PASSWORD=", "x,", " ", "  ", "\t", "\xa0", "\x1b", "\x00",
         "\n", "\r\n", "\u2028", "'q ", "`q ", '"q ', "$(q ", "'q'", "abc", "Bearer ", "Bearer\n",
-        "x\t", ",", "}", "=", "next=1", "y" * 9,
+        "x\t", ",", "}", "=", "next=1", "y" * 9, "x(a'b')", "(a'b')",
         # The issue's shape, weighted: a gap after a name, then a quote left open before a name.
         "A_TOKEN= ", "A_TOKEN=\n", "'q ", "`q ", "B_TOKEN=abc ",
     ]  # fmt: skip
@@ -803,3 +818,130 @@ def test_no_writer_ever_ships_a_cut_marker(canary) -> None:
         assert all(whole(line) for line in lines), (text, lines)
         assert silent(canary, *lines), (text, lines)
     assert cut_before >= 40, cut_before
+
+
+# --- a JSON-escaped value (#580) ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "redacted"),
+    [
+        # The issue's three rows: the value goes whole, and the word goes on after its close as a
+        # shell word: a `"` there opens a quote, as before #580, so the record after it goes too.
+        ('{"m":"API_KEY=\\"a b\\"","n":"keep"}', '{"m":"API_KEY=\'<a redacted value>\''),
+        (
+            '{"cmd": "export OPENAI_API_KEY=\\"K9abc K9def\\"", "rc": 0, "note": "keep this"}',
+            '{"cmd": "export OPENAI_API_KEY=\'<a redacted value>\' this"}',
+        ),
+        (
+            '{"cmd": "export API_KEY=\\"K9abc\\"", "rc": 0}',
+            '{"cmd": "export API_KEY=\'<a redacted value>\'',
+        ),
+        # Escaped twice: the piece's own depth, and a blank after it ends the word.
+        (
+            '{\\"m\\":\\"API_KEY=\\\\\\"a b\\\\\\" x\\",\\"n\\":1}',
+            '{\\"m\\":\\"API_KEY=\'<a redacted value>\' x\\",\\"n\\":1}',
+        ),
+        (
+            '{\\"m\\":\\"API_KEY=\\\\\\"a b\\\\\\"\\",\\"n\\":1}',
+            '{\\"m\\":\\"API_KEY=\'<a redacted value>\'',
+        ),
+        # A close at a word's end; the word goes on past a `,` as a shell word does.
+        ('A_TOKEN=\\"a b\\" next=1', "A_TOKEN='<a redacted value>' next=1"),
+        ('A_TOKEN=\\"a b\\",x next=1', "A_TOKEN='<a redacted value>' next=1"),
+        # A quote escaped deeper than its own is the piece's, and so is a `$` before no `{`.
+        ('A_TOKEN=\\"a \\\\\\"b\\\\\\" c\\" next=1', "A_TOKEN='<a redacted value>' next=1"),
+        ('A_TOKEN=\\"a $b c\\" next=1', "A_TOKEN='<a redacted value>' next=1"),
+        # Nothing opens: no close, a close no word's end follows, a bare quote, a record break.
+        ('A_TOKEN=\\"a b next=1', "A_TOKEN='<a redacted value>' b next=1"),
+        ('A_TOKEN=\\"a b\\"c d', "A_TOKEN='<a redacted value>' b\\\"c d"),
+        ('A_TOKEN=\\"a "b\\" c', "A_TOKEN='<a redacted value>' \"b\\\" c"),
+        ('A_TOKEN=\\"a\nb\\" c', "A_TOKEN='<a redacted value>'\nb\\\" c"),
+        # Nor where the shell word would open a context inside it, so it is never read shorter
+        # than before: a `'`, a backquote, a `(`, a `${`, a quote after an even run.
+        ('A_TOKEN=\\"it\'s a\\" next=1', "A_TOKEN='<a redacted value>'"),
+        ('A_TOKEN=\\"a `b`\\" next=1', "A_TOKEN='<a redacted value>' `b`\\\" next=1"),
+        ('A_TOKEN=\\"a (b)\\" next=1', "A_TOKEN='<a redacted value>' (b)\\\" next=1"),
+        ('A_TOKEN=\\"a ${b}\\" next=1', "A_TOKEN='<a redacted value>' ${b}\\\" next=1"),
+        ('A_TOKEN=\\"a \\\\"b\\" next=1', "A_TOKEN='<a redacted value>' \\\\\"b\\\" next=1"),
+        # Inside a quote or a substitution `\\"` is the shell's escape, as before: a piece there
+        # could cross the context's close, and the word would no longer leave it where it did.
+        ('A_TOKEN=$(echo \\"a) b\\") next=1', "A_TOKEN='<a redacted value>' b\\\") next=1"),
+    ],
+)
+def test_a_json_escaped_value_goes_whole(text: str, redacted: str, canary) -> None:
+    assert redact_credentials(text) == redacted
+    assert redact_credentials(redacted) == redacted
+    assert silent(canary, redacted)
+
+
+@pytest.mark.parametrize("depth", [1, 2, 3, 4])
+def test_a_value_a_json_writer_escaped_goes_whole_at_every_depth(depth: int) -> None:
+    # The value's every word goes, and where a blank follows its close the record still parses at
+    # every depth with its other members, as `json.dumps` writes it once and then over again.
+    value: object = {"cmd": 'export API_KEY="K9fabricated K9second" && next', "note": "keep"}
+    for _ in range(depth):
+        value = json.dumps(value)
+    out = redact_credentials(str(value))
+    assert "K9fabricated" not in out and "K9second" not in out, out
+    for _ in range(depth):
+        out = json.loads(out)
+    assert out == {"cmd": "export API_KEY='<a redacted value>' && next", "note": "keep"}
+
+
+def test_a_json_escaped_value_is_read_in_linear_time() -> None:
+    # Each place is crossed by at most one failed reading per depth.
+    for piece in (
+        'A_TOKEN=\\"a ',
+        '\\"a\\"a',
+        '\\\\\\"a \\"',
+        '\\\\\\\\\\\\\\"x\\\\\\"',
+        '\\"a\\\\',
+    ):
+        _linear(redact_credentials, piece * 20_000)
+    # A run's tail opens nothing, so no reading of one depth crosses the next opener of it: a
+    # deeper quote's tail read as a depth-1 opener crossed every quote after it (#580's review).
+    _linear(redact_credentials, "A_TOKEN=" + '\\\\\\"a' * 40_000)
+    _linear(redact_credentials, "A_TOKEN=" + '\\"a\\\\' * 40_000)
+    # A run of backslashes is read in pairs, never counted again at each (#580's review).
+    _linear(redact_credentials, "A_TOKEN=x" + "\\" * 200_000)
+    _linear(redact_credentials, "A_TOKEN=x" + "\\" * 200_001 + '"a b\\" n')
+
+
+#: The pieces of a fuzzed text around a JSON-escaped value: escaped quotes at every depth, what the
+#: shell word opens on, the closes' ends, and fabricated tokens to count.
+_ESCAPED_TEXT_PIECES = [
+    "A_TOKEN=", "API_KEY=", "Bearer ", '\\"', '\\\\\\"', "\\" * 7 + '"', '\\\\"', '"', "'", "`",
+    "(", ")", "${", "}", "$", ",", ";", "]", " ", "\t", "\n", "\\", "x", "abc", FAKE_TOKEN,
+]  # fmt: skip
+
+
+def test_a_json_escaped_value_is_never_read_shorter_than_before(monkeypatch) -> None:
+    # Seeded fuzz, 20,000 texts, half of them an escaped value's shape (a name, an opener at one
+    # depth, fuzzed content, the close at a depth, fuzzed text after): no text shows a token the
+    # reading before #580 hid, and the piece bites (a text it hides more of).
+    rng = random.Random(580)
+
+    def fuzz(count: int) -> str:
+        return "".join(rng.choice(_ESCAPED_TEXT_PIECES) for _ in range(count))
+
+    def quote() -> str:
+        return "\\" * rng.choice([1, 3, 7]) + '"'
+
+    texts = [fuzz(rng.randint(1, 20)) for _ in range(10_000)] + [
+        f"{fuzz(rng.randint(0, 3))}API_KEY={quote()}{fuzz(rng.randint(0, 6))} {FAKE_TOKEN}"
+        f"{fuzz(rng.randint(0, 3))}{quote()}{fuzz(rng.randint(0, 6))}"
+        for _ in range(10_000)
+    ]
+    now = [redact_credentials(t) for t in texts]
+    monkeypatch.setattr(logfmt, "_escaped_quote_end", lambda text, at: None)
+    before = [redact_credentials(t) for t in texts]
+    assert [
+        t
+        for t, a, b in zip(texts, now, before, strict=True)
+        if a.count(FAKE_TOKEN) > b.count(FAKE_TOKEN)
+    ] == []
+    assert (
+        sum(a.count(FAKE_TOKEN) < b.count(FAKE_TOKEN) for a, b in zip(now, before, strict=True))
+        >= 500
+    )

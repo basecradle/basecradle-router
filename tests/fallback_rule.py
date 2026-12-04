@@ -19,8 +19,9 @@ crosses a name's `=`, so each name is one item with one reading; a run of pieces
 repeats possessively, a run of tabs included; and a value's plain character is the first piece
 tried, and a name's `=` is looked behind only where an `=` stands (#509). So a run of plain
 characters costs none and reads at any length, and every other piece costs a few: the costliest
-value, a run of `=` each after the last two letters of a credential word (`SE=SE=…`), exhausts the
-limit at some 430,000 characters, and jq then fails, closed, the reply lost.
+value, a run of escaped quotes each opening a JSON-escaped piece that never closes (`\\"a\\\\\\"a…`,
+#580), exhausts the limit at some 400,000 characters, and jq then fails, closed, the reply lost;
+a run of `=` each after the last two letters of a credential word (`SE=SE=…`) at some 440,000.
 
 jq 1.7 counts every match's and capture's offset from the start of the string, and a slice
 measures the whole string, so one `gsub` search an assignment and one `splits` a record cost the
@@ -30,7 +31,9 @@ records are cut by literal splits (`CUT`); both write exactly what the program b
 
 Every marker is written whole, as the translator writes it (#578): the first reading writes `$o`,
 `logfmt.OWN`, where its marker goes, and the gap reading keeps it as it keeps a marker, writing the
-marker over it where it stands (`OWN_CHOICE`, `KEPT`).
+marker over it where it stands (`OWN_CHOICE`, `KEPT`). A value a JSON writer escaped goes whole, as
+the translator reads one (#580): an escaped quote at any of the fleet's depths opens a piece where
+it closes before a close's end, and the word goes on after it (`ESCAPED`, `ESCAPE`).
 """
 
 # ruff: noqa: E501 — `PROGRAM` is one shell line of the shipped script.
@@ -43,6 +46,9 @@ from pathlib import Path
 from basecradle_router.claude_stream import QUOTED_PIECE
 from basecradle_router.logfmt import (
     _BREAK_CHARS,
+    _ESCAPED_CLOSE_ENDS,
+    _ESCAPED_QUOTE_RUNS,
+    _ESCAPED_SHUT,
     CANARY_VALUE_FLOOR,
     CANARY_VALUE_STOPS,
     CREDENTIAL_NAME,
@@ -108,7 +114,37 @@ DOUBLE = '\\"(?:[^\\"' + BACKSLASH + BRK + "]|" + BACKSLASH + '.)*\\"'
 SINGLE = "\\u0027[^\\u0027" + BRK + "]*\\u0027"
 SUBSTITUTION = "\\\\$?\\\\([^)" + BRK + "]*\\\\)"
 BACKQUOTED = "`[^`" + BRK + "]*`"
-ESCAPE = BACKSLASH + "(?:[^\\t]|(?=\\t))"  # of a tab, none: the backslash ends its word (logfmt)
+
+
+def _escaped_quoted(run: int) -> str:
+    """A JSON-escaped piece at the depth `run` backslashes open, to its close (`logfmt.
+    _escaped_quote_end`, #580): inside it, a backslash run before no quote, and a quote escaped
+    deeper (an odd run longer than `run`), are the piece's; it holds nothing in
+    `logfmt._ESCAPED_SHUT` and no `${`. Each position has one reading, so the run of them is
+    possessive."""
+    shut = "".join(sorted(_ESCAPED_SHUT - set(_BREAK_CHARS)))
+    keep = f"(?:[^{jq(shut)}{BACKSLASH}$" + BRK + "]|\\\\$(?!\\\\{))"
+    quote = f'{BACKSLASH}{{{run}}}\\"'
+    deeper = f'{BACKSLASH}{{{run}}}(?:{BACKSLASH}{{2}})+\\"'
+    return f"{quote}(?:{keep}|{BACKSLASH}+{keep}|{deeper})*+{quote}"
+
+
+#: A JSON-escaped piece at any of the fleet's depths, where a close's end follows its close
+#: (`logfmt._ESCAPED_CLOSE_ENDS`); the word goes on after it.
+_ESCAPED_ANY = "(?:" + "|".join(_escaped_quoted(run) for run in sorted(_ESCAPED_QUOTE_RUNS)) + ")"
+ESCAPED = f"{_ESCAPED_ANY}(?=[{jq(''.join(sorted(_ESCAPED_CLOSE_ENDS - {']'})))}\\\\]]|\\\\z)"
+
+#: An escape: a backslash and the character after it (of a tab, none: the backslash ends its word,
+#: as in `logfmt`), or a JSON-escaped piece where one closes (#580). No piece opens before anything
+#: but a quote or a backslash, nor after a backslash (a run's tail), so those pairs are read first,
+#: plainly, and a value of escapes or a long run of backslashes keeps its retry ceiling (#509).
+#: Otherwise one choice, as the translator makes it: the group is atomic, so a backtrack never
+#: tries the other.
+ESCAPE = (
+    f'(?:{BACKSLASH}(?:[^\\t\\"{BACKSLASH}]|(?=\\t))'
+    f'|(?<={BACKSLASH}){BACKSLASH}[\\"{BACKSLASH}]'
+    f'|(?>{ESCAPED}|{BACKSLASH}[\\"{BACKSLASH}]))'
+)
 
 
 def bare(but: str = "") -> str:
@@ -253,7 +289,7 @@ RUN = run_char() + "{" + str(CANARY_VALUE_FLOOR) + ",}"
 #: for every assignment, and jq offers no linear construction. Reading many per search divides that
 #: cost by as many; assignments further apart than `GAP` cost what each did before. A search reads
 #: four times as many as the last only while four times the last one's reach stays under `SPAN`
-#: characters, far below what exhausts the engine's retry limit (some 430,000 characters of one
+#: characters, far below what exhausts the engine's retry limit (some 400,000 characters of one
 #: value of the costliest pieces, #509).
 UNITS = 256
 GAP = 4096
