@@ -2370,36 +2370,37 @@ Caddy, no database) and has three load-bearing properties:
      a Ruby `=>`, a `('x-api-key', '…')` tuple, any case, `_` for either hyphen, a quote escaped to
      any depth (basecradle-harness#935) — and its value reads on through every header whose label
      it holds, by a repetition in its own pattern, as the harness's `_x_api_key_spans` does
-     (`x-api-key: "x-api-key": "K9…"`). Its separator reads the gap on either side of it
-     (whitespace or control characters, basecradle-router#561), so `x-api-key:<NUL>"K9…"` loses its
-     value. **A value its label opened with a quote goes to the quote's close**
-     (basecradle-router#564), in a reading beside the rule's own: `x-api-key: "K9abc K9def"` ships
-     as `x-api-key: [REDACTED]"`, where the value's run alone stopped at its first blank and shipped
-     `K9def"`. The same reading serves `api_key="…"` and `api_key='…'`. The close stays, as the
-     rule's own reading leaves it, so a JSON string the value stands in keeps its own quote. A raw
-     quote is the value's only where it closes on its line before a word's end, as the credential
-     rule reads a closed quoted value, so `msg="set api_key=" next=1` keeps its next field; a quote
-     escaped to any depth closes at the next escaped quote and never crosses a bare `"`. A quote
-     left open is read as before, to its first blank. **An `api_key=` value that opens with a closed
-     `${…}` goes whole** (basecradle-router#564), the expansion and the rest of its word, in a
-     fourth reading beside the rule's own, as the credential rule's wide run reads one:
-     `api_key=${DEFAULT K9…}` ships as `apiKey=[REDACTED]`. The credential rule never reads it,
-     because `api_key` is lower case. The harness's own rules ship both tails today (`[redacted]
-     K9def"`), so here the box takes more than the definition does. The assignment rule's value may
-     open with a `"` or a quote
-     escaped to any depth (`api_key=\"K9…\"`, basecradle-router#515), a bearer header glued to it
-     (`api_key=KBearer eyJ…`) goes with it (basecradle-router#423, basecradle-harness#866), it
-     reads on through every `api_key=` label it holds, so each label's value is read, and it takes a
+     (`x-api-key: "x-api-key": "K9…"`). Its separator reads the gap on either side of it (whitespace
+     or control characters, basecradle-router#561), so `x-api-key:<NUL>"K9…"` loses its value. **A
+     value its label opened with a quote goes to the quote's close** (basecradle-router#564), in a
+     reading beside the rule's own: `x-api-key: "K9abc K9def"` ships as `x-api-key: [REDACTED]"`,
+     where the value's run alone stopped at its first blank and shipped `K9def"`. The same reading
+     serves `api_key="…"` and `api_key='…'`. The close stays, as the rule's own reading leaves it,
+     so a JSON string the value stands in keeps its own quote. A close stands at a word's end (a
+     blank, `,`, `}`, `)`, `]`, `;`, a record break or the text's end after it, and after any close
+     but a raw `"`'s also a `"` or a backslash, a JSON string's end), so `{"m":"api_key='K9a K9b'"}`
+     and `Client(api_key='K9a K9b')` go whole, and a quote that ends a logfmt value, raw or escaped,
+     never opens one that takes the next field (`msg="set api_key=" next=1`). A quote escaped at any
+     depth closes only at its own depth, the opener's run of backslashes and no other, so a deeper
+     quote is the value's; it never crosses a bare `"`. A quote left open is read as before, to its
+     first blank. **An `api_key=` value that opens with a closed `${…}` goes whole**
+     (basecradle-router#564), the expansion and the rest of its word, in a fourth reading beside the
+     rule's own, as the credential rule's wide run reads one: `api_key=${DEFAULT K9…}` ships as
+     `apiKey=[REDACTED]`. The credential rule never reads it, because `api_key` is lower case. The
+     harness's own rules ship both tails today (`[redacted] K9def"`), so here the box takes more
+     than the definition does. The assignment rule's value may open with a `"` or a quote escaped to
+     any depth (`api_key=\"K9…\"`, basecradle-router#515), a bearer header glued to it
+     (`api_key=KBearer eyJ…`) goes with it (basecradle-router#423, basecradle-harness#866), it reads
+     on through every `api_key=` label it holds, so each label's value is read, and it takes a
      backslash only before another character of the value, never before the quote it escapes, so a
      value inside a JSON string keeps its line JSON. Each label's value reads past a gap after its
-     `=` (whitespace or control characters, line breaks included, basecradle-router#561), taken
-     with it. **A key in a URL's query** (`?token=`, `&key=`,
-     `?access_token=`, `?api_key=`, any case; basecradle-router#516, the harness's `_QUERY`, the
-     web hosts' rule) loses its value to the next `&`, blank or `"`, the label kept
-     (`?token=[REDACTED]`). It reads no gap after its `=` (basecradle-router#561, named): a URL
-     holds no blank, so text after one is not that query's, and a gap there let the value swallow
-     the next `?token=` label and leave its value. (`?api_key=` holds the `api[-_]?key=` label, so
-     that rule reads the gap after it.)
+     `=` (whitespace or control characters, line breaks included, basecradle-router#561), taken with
+     it. **A key in a URL's query** (`?token=`, `&key=`, `?access_token=`, `?api_key=`, any case;
+     basecradle-router#516, the harness's `_QUERY`, the web hosts' rule) loses its value to the next
+     `&`, blank or `"`, the label kept (`?token=[REDACTED]`). It reads no gap after its `=`
+     (basecradle-router#561, named): a URL holds no blank, so text after one is not that query's,
+     and a gap there let the value swallow the next `?token=` label and leave its value.
+     (`?api_key=` holds the `api[-_]?key=` label, so that rule reads the gap after it.)
      - **The bearer header's token is taken whole, quoted or not, and a run of scheme words goes
        with the token after it** (basecradle-router#507, the harness's definition from
        basecradle-harness#929). The scheme word is `bearer` in any case, glued to anything before
@@ -2684,8 +2685,10 @@ The box is the one place every writer passes, so `ai_scrub` carries the rule too
   reading cuts short before an inner name's gap, `A_TOKEN=aB_TOKEN= value`), unless the gap
   reading ends at a name's `=` whose value it has not read, since the pass after would take that
   name and leave its value. Only a field's first 64 values are read for it, so
-  a field however long costs a bounded time; past them it is read as before this rule. That check
-  reads the gap reading within a window of 4,096 characters, which starts past the gap at the first
+  a field however long costs a bounded time; past them it is read as before this rule (a value the
+  box has already written as its own, a quoted one, is never one of them). That check reads the gap
+  reading within a window of 4,096 bytes (VRL counts bytes; the print site's is 4,096 characters, so
+  on multi-byte text the box's reads less), which starts past the gap at the first
   reading's end however long it runs (basecradle-router#566, as the print site's has since #567), so
   a gap longer than the window never hides the value after it (`A_TOKEN=aB_TOKEN=`, 5,000 blanks,
   then the value).

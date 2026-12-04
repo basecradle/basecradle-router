@@ -223,37 +223,52 @@ X_API_KEY_GAP = x_api_key(GAP)
 #: A value its label opened with a quote (#564), the reading beside a header's or an assignment's
 #: own: the quote's text to its matching close, blanks included, as the bearer rule reads a token a
 #: quote opens, so the value is taken whole. It is read only where the quote closes, and the close
-#: is captured (`QUOTE_CLOSES`) and left out of the span, as the rules' own readings leave it, so a
-#: JSON string the value stands in keeps its own quote. A raw quote closes on its line before a
-#: word's end, as the credential rule's closed quoted value does (`credential_rule.MARKER_END`'s
-#: stops), so a `"` that ends a logfmt value (`msg="set api_key=" next=1`) never opens one that
-#: takes the next field. A raw `"` reads JSON's escapes; a `'` and a quote escaped at any depth
-#: never cross a bare `"`, the line's own, and a backslash goes in only before another character
-#: of the text, never before the close.
-_WORD_END = r"""(?:[\x20\t,}""" + BRK + r"""]|\z)"""
+#: is captured (`QUOTE_CLOSES`, with the character after it) and left out of the span, as the rules'
+#: own readings leave it, so a JSON string the value stands in keeps its own quote. A close stands
+#: at a word's end: a blank, a `,`, a `}`, a `)`, a `]`, a `;`, a record break or the text's end
+#: after it, and after any close but a raw `"`'s also a `"` or a backslash, the end of a JSON string
+#: the value stands in (`{"m":"api_key='K9a K9b'"}`). So a quote that ends a logfmt value
+#: (`msg="set api_key=" next=1`, raw or escaped) never opens one that takes the next field. A raw
+#: `"` reads JSON's escapes; a `'` and an escaped quote never cross a bare `"`, the line's own. An
+#: escaped quote closes only at its own depth: a quote escaped by exactly the opener's run of
+#: backslashes, `2**d - 1` at depth `d` as the member rule counts them, while a deeper one is the
+#: value's (a run of backslashes is read whole, so no shorter run can stand in for the close).
+_ENDS = r"\x20\t,})\];" + BRK
+_RAW_END = rf"(?:[{_ENDS}]|\z)"
+_END = rf'(?:[{_ENDS}"]|\\|\z)'
+#: The depths of escaping an escaped quote is read at, as the member rule's (`2**d - 1`).
+_QUOTE_DEPTHS = (1, 2, 3, 4)
+
+
+def _escaped_quoted(quote: str, name: str, depth: int) -> str:
+    run = 2**depth - 1
+    # Never a bare `"`, the line's own, and never the quote itself after a shorter run.
+    keep = rf'[^"\\{BRK}]' if quote == '"' else rf'[^{quote}"\\{BRK}]'
+    return (
+        rf"\\{{{run}}}{quote}(?:{keep}|\\+{keep}|\\{{{run + 1},}}{quote})*"
+        rf"(?P<{name}{depth}>\\{{{run}}}{quote}{_END})"
+    )
+
+
 QUOTED_VALUE = (
-    r"""(?:"(?:[^"\\"""
-    + BRK
-    + r"""]|\\[^"""
-    + BRK
-    + r"""])*(?P<close_dq>"""
-    + '"'
-    + _WORD_END
-    + r""")"""
-    r"""|\x27(?:[^\x27"\\"""
-    + BRK
-    + r"""]|\\+[^\x27"\\"""
-    + BRK
-    + r"""])*(?P<close_sq>\x27"""
-    + _WORD_END
-    + r""")"""
-    r"""|\\+"(?:[^"\\""" + BRK + r"""]|\\+[^"\\""" + BRK + r"""])*(?P<close_edq>\\+")"""
-    r"""|\\+\x27(?:[^\x27"\\""" + BRK + r"""]|\\+[^\x27"\\""" + BRK + r"""])*"""
-    r"""(?P<close_esq>\\+\x27))"""
+    r'(?:"(?:[^"\\' + BRK + r"]|\\[^" + BRK + r'])*(?P<close_dq>"' + _RAW_END + ")"
+    r"|\x27(?:[^\x27" + '"' + r"\\" + BRK + r"]|\\+[^\x27" + '"' + r"\\" + BRK + r"])*"
+    r"(?P<close_sq>\x27"
+    + _END
+    + ")"
+    + "".join("|" + _escaped_quoted('"', "close_edq", d) for d in _QUOTE_DEPTHS)
+    + "".join("|" + _escaped_quoted(r"\x27", "close_esq", d) for d in _QUOTE_DEPTHS)
+    + ")"
 )
 #: The closes a quoted value's match holds, one of them, in VRL.
 QUOTE_CLOSES = " ?? ".join(
-    f"string({{m}}.{name})" for name in ("close_dq", "close_sq", "close_edq", "close_esq")
+    f"string({{m}}.{name})"
+    for name in (
+        "close_dq",
+        "close_sq",
+        *(f"close_edq{d}" for d in _QUOTE_DEPTHS),
+        *(f"close_esq{d}" for d in _QUOTE_DEPTHS),
+    )
 )
 
 

@@ -325,7 +325,7 @@ VALUE_GAP = (
 )
 
 #: How far past a value the gap reading is read to say whether it reaches farther: a reading that
-#: reaches the window's end is farther.
+#: reaches the window's end is farther. In bytes, as VRL counts (the print site's is in characters).
 FARTHER_WINDOW = 4096
 
 #: How many of a field's values are read for whether the gap reading reaches farther. Each check
@@ -382,7 +382,9 @@ BLOCK = (
                   taken_from = taken_at + length(taken_pre) + length(taken_name)
                   taken_at = taken_at + length(assignment.string)
                   taken_farther = 0
-                  if assignment.kept == null && taken_checks < {FARTHER_CHECKS} {{
+                  # A value the parity pass wrote as the box's own is as kept as a marker: it
+                  # has nothing farther to read and never spends a check (#566).
+                  if assignment.kept == null && taken_value != own && taken_checks < {FARTHER_CHECKS} {{
                       taken_checks = taken_checks + 1
                       # The window starts past the gap at the first reading's end, however long it
                       # runs, so a gap longer than the window never hides the value after it (#566).

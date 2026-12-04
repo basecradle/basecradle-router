@@ -1335,3 +1335,20 @@ tests:
           - type: "vrl"
             source: |
               assert_eq!(.message, "[basecradle-router] x-api-key: [REDACTED]\" n=1 | apiKey=[REDACTED]' n=2 | apiKey=[REDACTED] n=3 | msg=\"set api_key=\" next=4")
+
+  - name: "a quoted api key closes at a json string's end or a call's, and an escaped one at its own depth"
+    inputs:
+      - insert_at: "ai_scrub"
+        type: "vrl"
+        source: |
+          # basecradle-router#564's review: a close stands at a word's end, which after a single quote
+          # includes a JSON string's end and a call's; an escaped quote closes only at the opener's
+          # own depth and before a word's end, so a deeper quote is the value's and a logfmt field
+          # nested in a JSON string keeps its next field.
+          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "{\"m\":\"api_key='fabricatedApiKeyA1 fabricatedApiKeyA2'\"} | Client(api_key='fabricatedApiKeyB1 fabricatedApiKeyB2') | {\"m\":\"x-api-key: \\\"fabricatedXKeyC1 \\\\\\\"x\\\\\\\" fabricatedXKeyC2\\\"\"} | {\"m\":\"msg=\\\"set api_key=\\\" next=\\\"v\\\"\"}"}
+    outputs:
+      - extract_from: "ai_scrub"
+        conditions:
+          - type: "vrl"
+            source: |
+              assert_eq!(.message, "[basecradle-router] {\"m\":\"apiKey=[REDACTED]'\"} | Client(apiKey=[REDACTED]') | {\"m\":\"x-api-key: [REDACTED]\\\"\"} | {\"m\":\"msg=\\\"set api_key=\\\" next=\\\"v\\\"\"}")
