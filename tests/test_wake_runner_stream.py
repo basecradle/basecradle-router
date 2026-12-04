@@ -347,15 +347,17 @@ _AGREED = "\n".join(
         "U_TOKEN=(a)\tBearer eyJabc next=1 | V_TOKEN=f(x)\tKBearer eyJabc next=2",
         # A gap before a value is the value's (#561): blanks, controls and line breaks after a
         # name's `=`; a marker after one is the whole value. After an inner name's `=` and after a
-        # scheme word, the fallback reads as before #561 and ships the value past the gap
-        # (`J_TOKEN=Bearer<LF>eyJabc`, `L_TOKEN= secretsecret`): its named limit, where the
-        # translator reads farther (`test_the_translator_reads_farther_than_the_fallback`).
+        # scheme word, the fallback reads the value past the gap as the translator does, within the
+        # same window (#578), and a gap longer than the window never hides the value after it.
         "A_TOKEN= secretsecret1 | B_TOKEN=  secretsecret2 | C_TOKEN=\t secretsecret3",
         "D_TOKEN=\xa0secretsecret4 | E_TOKEN=\x1bsecretsecret5 | F_TOKEN=\x00secretsecret6",
         "G_TOKEN=\nsecretsecret7 next=1 | H_TOKEN=\r\nsecretsecret8 next=2",
         "I_TOKEN=\n  secretsecret9 next=1 | J_TOKEN=Bearer\neyJabc next=2",
         "K_TOKEN=x,L_TOKEN= secretsecret next=1 | M_TOKEN= '<a redacted value>' twice",
         "N_TOKEN= ,x next=1 | O_TOKEN=\t\u2028\tsecretsecret next=2 | P_TOKEN=Bearer \x00eyJ x",
+        "A_TOKEN=x,B_TOKEN=\t K9fab next=1 | C_TOKEN=Bearer\t\n K9fab next=2",
+        "D_TOKEN=x,E_TOKEN=\t,y | F_TOKEN=Bearer\t,y",
+        "G_TOKEN=aH_TOKEN=" + " " * 5_000 + "secretsecret next=1",
         # A quote the gap reading opens before a name never cuts the marker the first reading
         # wrote for it (#578): the marker is one piece of the quote, and the quote's span goes
         # whole. A reply that already holds U+FDD0 is read with the marker itself, as before.
@@ -378,20 +380,12 @@ _AGREED = "\n".join(
 
 
 def fallback_quoted(reply: str) -> list[str]:
-    """What the fallback writes, by its stated reading (#561, `tests/fallback_rule.py`): the
-    translator's two readings, the first leaving to the gap reading only a value of gap characters
-    alone, where the translator's also leaves it every value the gap reading reaches farther."""
-    from basecradle_router import claude_stream, logfmt
+    """What the fallback writes, by its stated reading (`tests/fallback_rule.py`): the translator's,
+    its two readings included (#561), the first leaving to the gap reading every value of gap
+    characters alone and every value that reading reaches farther within its window (#578)."""
+    from basecradle_router import claude_stream
 
-    def reading(text: str) -> str:
-        return logfmt._read_twice(text, farther=False)
-
-    translator_reading = claude_stream.redact_credentials
-    claude_stream.redact_credentials = reading
-    try:
-        return claude_stream.quoted(reply)
-    finally:
-        claude_stream.redact_credentials = translator_reading
+    return claude_stream.quoted(reply)
 
 
 def _fallback(tmp_path: Path, reply: str) -> list[str]:
@@ -501,6 +495,102 @@ def test_the_fallback_reads_a_gap_before_a_value_as_the_translator_does(seed: in
     assert out == expected
 
 
+@needs_jq
+def test_the_fallback_reads_farther_in_the_translators_window() -> None:
+    # The window a value is read farther in (#578, `logfmt._reaches_farther`): the whole gap at the
+    # value's end, however long it runs, then `FARTHER_WINDOW` characters, and none after no gap.
+    import fallback_rule
+    from basecradle_router.logfmt import FARTHER_WINDOW
+
+    jq = shutil.which("jq")
+    assert jq
+    program = (
+        f'[match("(?<u>x)" + "{fallback_rule.WINDOW}")]'
+        ' | [.[0].captures[] | select(.name == "w" and .offset >= 0) | .string | length]'
+    )
+    for text, window in (
+        ("x" + " " * 5_000 + "y" * 5_000, [5_000 + FARTHER_WINDOW]),
+        ("x\t\n y", [4]),
+        ("xy" + " y" * 3_000, []),
+    ):
+        out = subprocess.run(
+            [jq, "-c", program], input=json.dumps(text), capture_output=True, text=True, check=True
+        ).stdout
+        assert json.loads(out) == window, text[:20]
+
+
+@needs_jq
+def test_a_window_past_the_retry_limit_reads_no_farther() -> None:
+    # A gap reading of a window that exhausts jq's retry limit reads as reaching no farther, as the
+    # fallback read every value before #578, and never fails the program.
+    import fallback_rule
+
+    jq = shutil.which("jq")
+    assert jq
+    value = '\\"a\\\\' * 90_000
+    pattern = fallback_rule.with_own("\\\\A(?:" + fallback_rule.VALUE + ")", "$r")
+    program = (
+        f'fromjson | "{fallback_rule.MARKER}" as $r | {fallback_rule.FARTHER} . as $t'
+        f" | [($t | farther(1)), (try ($t | match({pattern}) | true) catch .)]"
+    )
+    out = subprocess.run(
+        [jq, "-R", "-c", program],
+        input=json.dumps(value) + "\n",
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    assert json.loads(out) == [False, "Regex failure: retry-limit-in-match over"]
+
+
+#: The texts of #578's differential the fallback ships more of than before it read farther, its
+#: stated costs (decided on #578), each with what ships. In two it ships what the translator ships,
+#: whose own reading leaves a scheme word's token a record past it (the review of #502); in
+#: the third its quotes, one level deep and never across a record break (#491), end a value at the
+#: break that the translator's quote carries on, and a later name's own reading no longer hides it.
+_FARTHER_COSTS = [
+    (
+        "x,A_TOKEN= `q \tBearer API_KEY=\x1ebearer \u2028ghs_FABRICATEDnovaDigitalToken0000000000"
+        "Bearer abc-bearer ;\t {\n  \n",
+        "ghs_FABRICATEDnovaDigitalToken",
+        True,
+    ),
+    (
+        "'\x85\u2028\x1e\\\\\\\"KEY'q'xB_TOKEN=\x85 .(x.Bearer x\"q\"bearer {A_TOKEN=\r\x1bBearer"
+        "\t\x1dyyyyyyyyyK9fab",
+        "K9fab",
+        True,
+    ),
+    (
+        "AAAAx,B_TOKEN=\\\\\\\\\\\\\\\";'q'Bearer \x0c'q `a`\t  yyyyyyyyyA_TOKEN= ]'q'Bearer"
+        "eyJabcBEARER \n  K9fabx,B_TOKEN=\xa0x.Bearer AAAAB_TOKEN=",
+        "K9fab",
+        False,
+    ),
+]
+
+
+@needs_jq
+@pytest.mark.parametrize(("reply", "token", "translator_ships"), _FARTHER_COSTS)
+def test_the_fallback_ships_its_stated_farther_costs_and_no_more(
+    reply: str, token: str, translator_ships: bool
+) -> None:
+    import fallback_rule
+    from basecradle_router.claude_stream import quoted
+
+    jq = shutil.which("jq")
+    assert jq
+    out = subprocess.run(
+        [jq, "-R", "-r", fallback_rule.PROGRAM_JQ],
+        input=json.dumps({"type": "result", "result": reply}) + "\n",
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.splitlines()
+    assert sum(token in line for line in out) == 1
+    assert any(token in line for line in quoted(reply)) is translator_ships
+
+
 #: The pieces of a fuzzed reply around a quote the gap reading opens before a name (#578): a gap
 #: after a name, a single quote or a backquote left open, and the words a value is read from. No
 #: record break, and no `"` or `$(` left open: there the fallback's one-level reading is the
@@ -537,9 +627,7 @@ def test_the_fallback_writes_every_marker_whole_as_the_translator_does(seed: int
     ).stdout.split("\n")[:-1]
     assert out == [line for reply in replies for line in fallback_quoted(reply)]
     assert all(whole(line) for line in out)
-    before = [
-        logfmt._redacted(logfmt._redacted(r, gap=False, farther=False), gap=True) for r in replies
-    ]
+    before = [logfmt._redacted(logfmt._redacted(r, gap=False), gap=True) for r in replies]
     assert sum(not whole(text) for text in before) >= 20
 
 
@@ -593,12 +681,11 @@ def test_the_fallback_reads_a_json_escaped_value_as_the_translator_does(seed: in
         ("x\tBearer ", ""),
         # A gap before a value, tabs and then the blank before `x` (#561): `x` is the value's.
         ("\t", ""),
-        # After an inner name's gap the fallback writes its first reading's marker, as before #561
-        # (`tests/fallback_rule.py`): the translator reads on to `x`.
-        ("\tA_TOKEN=", " x"),
+        # After an inner name's gap the fallback reads on to `x`, as the translator does (#578).
+        ("\tA_TOKEN=", ""),
         # Credential names inside a value (#504's review): each one item, read once.
-        ("x,A_TOKEN=", " x"),
-        ("x'q'A_TOKEN=\t", " x"),
+        ("x,A_TOKEN=", ""),
+        ("x'q'A_TOKEN=\t", ""),
         ("x,A_TOKEN=Bearer ", ""),
     ],
 )
@@ -628,12 +715,14 @@ def test_the_fallback_reads_a_long_run_of_scheme_words_in_linear_time(
 )
 def test_the_fallback_reads_many_assignments_in_seconds(tmp_path: Path, assignment: str) -> None:
     # `gsub` cost the text's length for each assignment: 4,000 took over a second, 40,000 minutes
-    # (#505). The redaction reads 256 a search, and `stream` times out at 60 s.
+    # (#505). The redaction reads 256 a search, and `stream` times out at 60 s. Each value a gap
+    # follows costs a compiled gap reading of its window (#578): 15 to 19 s here, where it was
+    # 3 to 5.
 
     reply = assignment * 40_000
     started = time.monotonic()
     out = _fallback(tmp_path, reply)
-    assert time.monotonic() - started < 15.0
+    assert time.monotonic() - started < 45.0
     assert out == fallback_quoted(reply)
 
 
@@ -816,14 +905,3 @@ def test_the_translator_runs_without_the_agents_loader_names_and_claude_keeps_th
     assert done.returncode == 0, done.stderr
     assert (tmp_path / "claude.env").read_text() == "LD_PROOF_MARK LD_PROOF_SECOND"
     assert (tmp_path / "dump.py.env").read_text() == ""
-
-
-def test_the_translator_reads_farther_than_the_fallback() -> None:
-    # The fallback's named limit (#561, `tests/fallback_rule.py`): after an inner name's gap and a
-    # scheme word's, the translator takes the value past the gap, and the fallback, which writes the
-    # reply only when the translator has died, does not.
-    from basecradle_router.claude_stream import quoted
-
-    for text in ("J_TOKEN=Bearer\nfabricatedToken01", "K_TOKEN=x,L_TOKEN= fabricatedToken02"):
-        assert not any("fabricatedToken" in line for line in quoted(text)), text
-        assert any("fabricatedToken" in line for line in fallback_quoted(text)), text

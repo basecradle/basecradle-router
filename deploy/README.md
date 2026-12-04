@@ -2706,7 +2706,17 @@ The box is the one place every writer passes, so `ai_scrub` carries the rule too
   `wake-runner`'s `jq` fallback write their own marker whole the same way (basecradle-router#578):
   their first reading writes U+FDD0, their gap reading writes the marker over it where it stands, as
   over a marker it keeps, and takes it whole into any value that runs over it, and a text that
-  already holds one is read with the marker itself.
+  already holds one is read with the marker itself. The fallback's first reading also leaves to its
+  gap reading every value that reading reaches farther, read within the print site's window
+  (`FARTHER_WINDOW`, basecradle-router#578); before, a value past an inner name's gap or a scheme
+  word's shipped (`A_TOKEN=x,B_TOKEN=<TAB> value`). jq 1.7 compiles a pattern for every match, so
+  each value a gap follows costs it a compiled gap reading: 40,000 short assignments in one reply
+  take 15 to 19 seconds, where they took 3 to 5. That cost is linear, and it is paid only after the
+  translator has died. Of 152,082 texts in the differential, 1,100 ship less than before and three
+  ship more, stated and pinned (`tests/test_wake_runner_stream.py` `_FARTHER_COSTS`). In two the
+  token is one the print site ships too, a scheme word's token a record past it. In the third the
+  fallback's quotes, one level deep and never across a record break, end at the break a value the
+  translator's quote carries on.
   An empty value (nothing but a gap to the record's end) is left as it is, except right before a
   record break: the canary's run crosses a break, so the marker stands between the `=` and the
   break, and nothing is taken.

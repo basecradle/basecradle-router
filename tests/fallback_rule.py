@@ -54,6 +54,7 @@ from basecradle_router.logfmt import (
     CREDENTIAL_NAME,
     CREDENTIAL_TAIL,
     CREDENTIAL_WORDS,
+    FARTHER_WINDOW,
     LEAD_OPENERS,
     OWN,
     RECORD_BREAKS,
@@ -252,14 +253,12 @@ VALUE = f"(?:{KEPT_MARKER}|{OPENING_GAP}(?![,}}]){ITEM}*(?:{LAST_INNER_NAME}|{LE
 #: The first reading's value (#561): the value as the translator's first reading reads it, the one
 #: before the gap, byte for byte (pinned by a test): no gap after a name's or an inner name's `=`,
 #: blanks after a scheme word, and every gap character a piece of the word. The program reads it
-#: first, then `VALUE` on what it left, as the translator does (`logfmt.redact_credentials`). The
-#: translator's first reading also leaves to the gap reading a value that reading reaches farther
-#: (a scheme word's or an inner name's gap); this one leaves it only a value of gap characters alone,
-#: since telling farther costs a reading of the rest of the text an assignment, which jq 1.7
-#: measures from its start (#505). So where the translator reads past such a gap, the fallback
-#: writes the first reading's marker over the shorter value, as it did before #561, and the value
-#: past the gap ships in the clear (`A_TOKEN=Bearer<LF>token`, `A_TOKEN=aB_TOKEN= value`): named on
-#: #561. The fallback writes the reply only when the translator has died.
+#: first, then `VALUE` on what it left, as the translator does (`logfmt.redact_credentials`). Like
+#: the translator's, it leaves to the gap reading a value of gap characters alone and a value that
+#: reading reaches farther (a scheme word's or an inner name's gap, `A_TOKEN=Bearer<LF>token`,
+#: `A_TOKEN=aB_TOKEN= value`), read within the translator's window (`WINDOW`, `FARTHER`, #578): a
+#: reading of the rest of the text an assignment would cost what jq 1.7 measures from its start
+#: (#505).
 CLOSED_PIECE_PLAIN = (
     f"(?:{bare('=')}|{NOT_A_NAMES_EQ}|{DOUBLE}|{SINGLE}|{SUBSTITUTION}|{BACKQUOTED}|{ESCAPE})"
 )
@@ -296,6 +295,12 @@ GAP = 4096
 SPAN = 65536
 
 
+#: The window the first reading's value is read farther in (#561, `logfmt._reaches_farther`): the
+#: gap at the value's end, however long it runs, then `FARTHER_WINDOW` characters past it. Taken
+#: wherever a gap follows the value, as the translator's is.
+WINDOW = f"(?=(?<w>{VALUE_GAP}++(?s:.){{0,{FARTHER_WINDOW}}}+)|)"
+
+
 def redactor(
     units: int = UNITS,
     gap: int = GAP,
@@ -321,10 +326,11 @@ def redactor(
     made again for a quarter as many, down to one, which is `gsub`'s own search; only that one
     failing fails the program, as `gsub` did, and so does any other error. The searches are a loop
     that holds only the rest of the text, never a copy for each search made."""
-    unit = f'"(?:(?<g>(?:(?!\\\\g<x>)(?s:.)){{0,{gap}}}+)(?<u>\\\\g<x>)"'
+    window = WINDOW if keep_gaps else ""
+    unit = f'"(?:(?<g>(?:(?!\\\\g<x>)(?s:.)){{0,{gap}}}+)(?<u>\\\\g<x>){window}"'
     return (
         f'def {name}($body): ("(?<x>" + $n + $body + "){{0}}") as $x'
-        ' | def search($k): ["(?<u>\\\\g<x>)", (range(1; $k) | '
+        f' | def search($k): ["(?<u>\\\\g<x>){window}", (range(1; $k) | '
         + unit
         + '), (range(1; $k) | ")?"), $x] | add;'
         " [label $done | foreach range(0; infinite) as $_ ({t: ., k: 1}; .t as $t | .k as $k"
@@ -337,13 +343,16 @@ def redactor(
         + str(SPAN)
         + ' and ([$c[] | select(.name == "u")] | length) == $k then [$k * 4, '
         + str(units)
-        + "] | min else $k end), out: [$t[:$m.offset], ($c[]"
+        + "] | min else $k end), out: [$t[:$m.offset], "
         + (
-            ' | if .name == "g" then .string else .string as $s | ($s | index("=")) as $e'
-            f' | if ($s[$e + 1:] | test("{GAPS_ALONE}")) then $s else $s[:$e + 1], {marker} end end)]}}'
+            '(range(0; $c | length) as $i | $c[$i] | if .name == "w" then empty'
+            ' elif .name == "g" then .string else .string as $s | ($s | index("=")) as $e'
+            ' | $s[$e + 1:] as $v | ($c[$i + 1] | if .name == "w" then .string else null end) as $w'
+            f' | if ($v | test("{GAPS_ALONE}")) or ($w != null and ($v + $w | farther($v | length)))'
+            f" then $s else $s[:$e + 1], {marker} end end)]}}"
             " end;"
             if keep_gaps
-            else ' | if .name == "g" then .string else (.string | .[:index("=") + 1]), '
+            else '($c[] | if .name == "g" then .string else (.string | .[:index("=") + 1]), '
             + marker
             + " end)]} end;"
         )
@@ -366,23 +375,37 @@ CUT = (
     f' as $i | "> " + ($c[$i:$i+{QUOTED_PIECE}] | implode) end'
 )
 
+
+def with_own(pattern: str, own: str = "$o") -> str:
+    """`pattern` as a jq expression, `own` (a jq variable) where it holds `OWN_SLOT`."""
+    return '"' + pattern.replace(OWN_SLOT, f'" + {own} + "') + '"'
+
+
+#: Whether the gap reading of a value, read in its window (`WINDOW`), reaches past its first `$n`
+#: characters, the first reading's value (#561, `logfmt._reaches_farther`, which reads it with the
+#: marker as the one it keeps). A window that exhausts the retry limit is read as reaching no
+#: farther, as the fallback read every value before.
+FARTHER = (
+    "def farther($n): try ([match("
+    + with_own("\\\\A(?:" + VALUE + ")", "$r")
+    + ")] | .[0].length > $n)"
+    ' catch (if test("retry-limit") then false else error end);'
+)
+
+
 #: The program before #505, its redaction and its cut, which the program must read exactly as: one
 #: `gsub` search an assignment, and a `splits` and a slice of the string a record.
 GSUB = 'def redact($body): gsub("(?<n>" + $n + ")" + $body; "\\(.n)\\($r)");'
 GSUB_FIRST = (
-    'def redact_first($body): gsub("(?<n>" + $n + ")(?<v>" + $body + ")";'
-    f' if (.v | test("{GAPS_ALONE}")) then "\\(.n)\\(.v)" else "\\(.n)\\($o)" end);'
+    FARTHER + f' def redact_first($body): gsub("(?<n>" + $n + ")(?<v>" + $body + "){WINDOW}";'
+    f' .v as $v | if ($v | test("{GAPS_ALONE}")) or (.w != null and ($v + .w | farther($v | length)))'
+    ' then "\\(.n)\\(.v)" else "\\(.n)\\($o)" end);'
 )
 SPLITS = (
     f'"{jq(RECORD_BREAKS)}" as $b | sub("(?:" + $b + ")\\\\z"; "") | splits($b)'
     f' | if . == "" then ">" else . as $l | range(0; length; {QUOTED_PIECE}) as $i'
     f' | "> " + $l[$i:$i+{QUOTED_PIECE}] end'
 )
-
-
-def with_own(pattern: str) -> str:
-    """`pattern` as a jq expression, `$o` where it holds `OWN_SLOT`."""
-    return '"' + pattern.replace(OWN_SLOT, '" + $o + "') + '"'
 
 
 #: What the first reading writes where the marker goes (#578): `logfmt.OWN`, or the marker itself
@@ -395,7 +418,7 @@ def program_jq(
     units: int = UNITS, gap: int = GAP, *, redaction: str | None = None, cut: str = CUT
 ) -> str:
     """The fallback's program, reading `units` assignments per search (or by `redaction`)."""
-    first = redactor(units, gap, name="redact_first", keep_gaps=True, marker="$o")
+    first = FARTHER + " " + redactor(units, gap, name="redact_first", keep_gaps=True, marker="$o")
     return (
         'fromjson? | select(type == "object" and .type == "result") | .result | strings'
         f' | "{CREDENTIAL_NAME}" as $n | "{MARKER}" as $r | {OWN_CHOICE}'

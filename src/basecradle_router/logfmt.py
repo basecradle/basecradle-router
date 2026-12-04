@@ -622,7 +622,7 @@ def redact_credentials(text: str) -> str:
     return _read_twice(text)
 
 
-def _read_twice(text: str, *, farther: bool = True) -> str:
+def _read_twice(text: str) -> str:
     """``text`` read by the first reading, then by the gap reading on what it left, each marker the
     first wrote whole.
 
@@ -632,11 +632,9 @@ def _read_twice(text: str, *, farther: bool = True) -> str:
     left, so the redaction never takes less than the first reading did alone, but for a value of
     gap characters alone the first leaves to it and it reads as empty (``B_KEY=<NUL><TAB>}``),
     which holds nothing to hide. The first leaves to it every value of gap characters alone, and
-    with ``farther`` every value the gap reading reaches farther from the same ``=`` (a marker there
-    would be one the gap reading keeps), going on past that value as it always did. ``farther`` is
-    off only in the tests' model of ``wake-runner``'s ``jq`` fallback (``tests/fallback_rule.py``),
-    which cannot read farther within jq 1.7's cost: there a value past a scheme word's or an inner
-    name's gap ships, as before #561.
+    every value the gap reading reaches farther from the same ``=`` (a marker there would be one the
+    gap reading keeps), going on past that value as it always did. ``wake-runner``'s ``jq`` fallback
+    reads farther by the same window (``tests/fallback_rule.py``, basecradle-router#578).
 
     The first reading writes :data:`OWN` where its marker goes (#578). The gap reading visits every
     name the first reading marked and keeps its :data:`OWN` as it keeps a marker, writing the marker
@@ -648,14 +646,14 @@ def _read_twice(text: str, *, farther: bool = True) -> str:
     marker itself, as before #578.
     """
     own = REDACTED_VALUE if OWN in text else OWN
-    return _redacted(_redacted(text, gap=False, farther=farther, own=own), gap=True, own=own)
+    return _redacted(_redacted(text, gap=False, own=own), gap=True, own=own)
 
 
-def _redacted(text: str, *, gap: bool, farther: bool = True, own: str = REDACTED_VALUE) -> str:
+def _redacted(text: str, *, gap: bool, own: str = REDACTED_VALUE) -> str:
     """``text`` with each credential-named assignment's value, by one reading, made a marker: the
     gap reading's :data:`REDACTED_VALUE`, the first reading's ``own``, which the gap reading keeps.
     The first reading (not ``gap``) leaves a value of gap characters alone to the gap reading, and
-    with ``farther`` every value that reading reaches farther (:func:`_read_twice`)."""
+    every value that reading reaches farther (:func:`_read_twice`)."""
     out: list[str] = []
     pos = 0
     while (match := _CREDENTIAL_NAME.search(text, pos)) is not None:
@@ -663,11 +661,7 @@ def _redacted(text: str, *, gap: bool, farther: bool = True, own: str = REDACTED
         end = _value_end(text, start, gap, own=own)
         out.append(text[pos:start])
         if end > start and (
-            gap
-            or not (
-                _GAP_ONLY.fullmatch(text, start, end)
-                or (farther and _reaches_farther(text, start, end))
-            )
+            gap or not (_GAP_ONLY.fullmatch(text, start, end) or _reaches_farther(text, start, end))
         ):
             out.append(REDACTED_VALUE if gap else own)
         else:
