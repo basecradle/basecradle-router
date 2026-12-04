@@ -654,19 +654,22 @@ def _read_twice(text: str) -> str:
     shipped behind the gap reading's own. A text that already holds :data:`OWN` is read with the
     marker itself, as before #578.
 
-    Both readings make one pass, and the pass is made with a JSON-escaped piece and without one
-    (:func:`_hidden`, #578): the marker goes over every character either pass hides, written from
-    the spans each reading marks, so it is written once over what both hid, and whole.
+    Both readings make one pass (:func:`_hidden`), and two passes are made on every text: this
+    one, and ``main``'s before #578, without a JSON-escaped piece and with the marker written where
+    it stands. The marker goes over every character either pass hides, written from the spans each
+    reading marks, so it is written once over what both hid, and whole, and the redaction never
+    keeps a character ``main`` took (#578): a piece only lengthens a value, but the word a value
+    it lengthened reads on with can open a quote over a later name (``A_TOKEN=\\"a b\\",'B_TOKEN='
+    K9…``), and the marker written whole closes no quote the gap reading opened before a name
+    (``A_TOKEN=<TAB> 'q B_TOKEN=x C_TOKEN=<LF>K9…``, where the cut marker's ``'`` closed it and
+    ``C_TOKEN=`` was read): in each, that name is text and never searched in this pass, and its
+    value is hidden by ``main``'s.
     """
     own = REDACTED_VALUE if OWN in text else OWN
-    spans = _hidden(text, own, pieces=True)
-    if _ESCAPED_QUOTE in text:
-        spans = list(_union(heapq.merge(spans, _hidden(text, own, pieces=False))))
-    return _written(text, spans, REDACTED_VALUE)
-
-
-#: What stands at every place a JSON-escaped piece can open: a run of backslashes ends at its ``"``.
-_ESCAPED_QUOTE = '\\"'
+    spans = heapq.merge(
+        _hidden(text, own, pieces=True), _hidden(text, REDACTED_VALUE, pieces=False)
+    )
+    return _written(text, list(_union(spans)), REDACTED_VALUE)
 
 
 def _hidden(text: str, own: str, *, pieces: bool) -> list[tuple[int, int]]:
@@ -675,17 +678,12 @@ def _hidden(text: str, own: str, *, pieces: bool) -> list[tuple[int, int]]:
     order, every two that overlap or touch made one.
 
     :func:`_read_twice` makes the two readings twice, with a JSON-escaped piece
-    (:func:`_escaped_quote_end`) and without one (``pieces``), and hides every character either
-    pass hides (#578, from basecradle-harness#1058). A piece only ever lengthens a value, but the
-    word a value it lengthened reads on with, after its close, can open a quote over a later name
-    (``A_TOKEN=\\"a b\\",'B_TOKEN=' K9…``, whose word now runs to the blank after ``'B_TOKEN='``):
-    that name is then text and never searched, where the pass without the piece ends the value
-    inside the piece, finds the name, and hides its value. Each pass is whole, both of its readings
-    made one way: united reading by reading instead, a value the first reading leaves to the gap
-    reading in one pass (:func:`_reaches_farther`) is marked short by the other, and the gap
-    reading keeps that mark, so the redaction took less than either pass alone. Every place a
-    piece can open holds a backslash before a ``"``, so a text with none is read by one pass:
-    both are the same."""
+    (:func:`_escaped_quote_end`) and ``own``, and as ``main`` made them, without one (``pieces``)
+    and with the marker itself, and hides every character either pass hides (#578, from
+    basecradle-harness#1058). Each pass is whole, both of its readings made one way: united reading
+    by reading instead, a value the first reading leaves to the gap reading in one pass
+    (:func:`_reaches_farther`) is marked short by the other, and the gap reading keeps that mark,
+    so the redaction took less than either pass alone."""
     first = list(_marked(text, gap=False, own=own, pieces=pieces))
     middle = _written(text, first, own)
     gap = _marked(middle, gap=True, own=own, pieces=pieces)

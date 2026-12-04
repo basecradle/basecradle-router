@@ -721,6 +721,28 @@ def test_the_fallback_makes_each_pass_whole() -> None:
     assert out == fallback_quoted(_WHOLE_PASS) == ["> B_TOKEN='<a redacted value>'"]
 
 
+@needs_jq
+def test_the_fallback_reads_mains_pass_on_every_reply() -> None:
+    # The harness's two texts and the quote the whole marker closes no more (#578): one marker
+    # each, as the translator writes it, and no token, with no `\\"` in the third.
+    import fallback_rule
+    from test_credential_redaction import _OVER_A_LATER_NAME, _UNDER_AN_OPEN_QUOTE
+
+    replies = [*_OVER_A_LATER_NAME, *_UNDER_AN_OPEN_QUOTE]
+    jq = shutil.which("jq")
+    assert jq
+    out = subprocess.run(
+        [jq, "-R", "-r", fallback_rule.PROGRAM_JQ],
+        input="".join(json.dumps({"type": "result", "result": r}) + "\n" for r in replies),
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.split("\n")[:-1]
+    assert out == [line for r in replies for line in fallback_quoted(r)]
+    assert not any("K9leaked" in line for line in out)
+    assert out[0] == out[1] == out[4] == "> A_TOKEN='<a redacted value>'"
+
+
 #: What stands before and after the shape of a value a piece lengthens over a later name (#578).
 _LATER_NAME_GLUE = ["", "x", "abc", " ", ",", "next=1 ", "Bearer ", "\t", "'q'"]
 
@@ -732,10 +754,9 @@ def test_the_fallback_hides_what_either_pass_hides_as_the_translator_does(
 ) -> None:
     # Seeded fuzz, 3,000 replies of the shape (basecradle-harness#1058): a value a JSON-escaped
     # piece lengthens, then a quote over a later name and its value. The fallback makes both of its
-    # passes, with the piece and without it, and hides what either hides, as the translator does;
+    # passes, with the piece and as `main` did, and hides what either hides, as the translator does;
     # and the shape bites (replies the pass with the piece alone reads otherwise).
     import fallback_rule
-    from basecradle_router import logfmt
     from test_credential_redaction import _LATER_NAME_SHAPE, _TOKENS
 
     rng = random.Random(seed)
@@ -758,7 +779,9 @@ def test_the_fallback_hides_what_either_pass_hides_as_the_translator_does(
         check=True,
     ).stdout.split("\n")[:-1]
     assert out == [line for r in replies for line in fallback_quoted(r)]
-    monkeypatch.setattr(logfmt, "_ESCAPED_QUOTE", "\x00no reply holds this\x00")
+    from test_credential_redaction import _the_pass_alone
+
+    _the_pass_alone(monkeypatch, pieces=True)
     assert out != [line for r in replies for line in fallback_quoted(r)]
 
 
@@ -810,16 +833,13 @@ def test_the_fallback_reads_a_long_run_of_scheme_words_in_linear_time(
         "x=1 MY_API_KEY='a b'\n",
     ],
 )
-@pytest.mark.parametrize(("count", "tail"), [(40_000, ""), (20_000, '\\"')])
-def test_the_fallback_reads_many_assignments_in_seconds(
-    tmp_path: Path, assignment: str, count: int, tail: str
-) -> None:
+def test_the_fallback_reads_many_assignments_in_seconds(tmp_path: Path, assignment: str) -> None:
     # `gsub` cost the text's length for each assignment: 4,000 took over a second, 40,000 minutes
     # (#505). The redaction reads 256 a search, and `stream` times out at 60 s. Each value a gap
-    # follows costs a compiled gap reading of its window (#578): 15 to 19 s here, where it was
-    # 3 to 5. A reply that holds a `\\"` is read by both passes, with the piece and without it
-    # (#578): nearly twice the time, 14 to 16 s for half as many.
-    reply = assignment * count + tail
+    # follows costs a compiled gap reading of its window (#578): 15 to 19 s a pass, where it was
+    # 3 to 5, and every reply is read in two passes, with the piece and as `main` read it (#578):
+    # 28 to 32 s here, a cost the capital accepted on #578.
+    reply = assignment * 40_000
     started = time.monotonic()
     out = _fallback(tmp_path, reply)
     assert time.monotonic() - started < 45.0

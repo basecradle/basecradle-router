@@ -966,7 +966,28 @@ _OVER_A_LATER_NAME = [
 ]
 
 
-@pytest.mark.parametrize("text", _OVER_A_LATER_NAME)
+#: A quote the gap reading opens before a name that the whole marker closes no more (#578): the cut
+#: marker's `'` closed it on `main`, and the name after it was read; written whole, the name is text
+#: in the pass with the piece, and `main`'s pass hides its value.
+_UNDER_AN_OPEN_QUOTE = [
+    "A_TOKEN=\t 'q B_TOKEN=x C_TOKEN=\nK9leakedsecret",
+    "SECRET_KEY_BASE=\t 'q \xa0A_TOKEN=\\\"{\\\tB_TOKEN=\r\nK9leakedsecret",
+]
+
+
+def _the_pass_alone(patch: pytest.MonkeyPatch, *, pieces: bool) -> None:
+    """Make the redaction read only one pass: with the piece, or ``main``'s (``pieces``)."""
+    hidden = logfmt._hidden
+    patch.setattr(
+        logfmt,
+        "_hidden",
+        lambda text, own, *, pieces=True, keep=pieces: (
+            hidden(text, own, pieces=pieces) if pieces == keep else []
+        ),
+    )
+
+
+@pytest.mark.parametrize("text", _OVER_A_LATER_NAME + _UNDER_AN_OPEN_QUOTE)
 def test_a_value_after_a_name_a_lengthened_value_reads_as_text_is_hidden(
     text: str, canary, monkeypatch
 ) -> None:
@@ -981,12 +1002,12 @@ def test_a_value_after_a_name_a_lengthened_value_reads_as_text_is_hidden(
     assert all(whole(line) for line in lines), lines
     assert silent(canary, *lines)
     # The pass with the piece alone, as pull request 583 first read it, shipped the value.
-    monkeypatch.setattr(logfmt, "_ESCAPED_QUOTE", "\x00no text holds this\x00")
+    _the_pass_alone(monkeypatch, pieces=True)
     assert "K9leakedsecret" in redact_credentials(text)
 
 
-def test_the_harnesss_two_texts_redact_to_one_marker() -> None:
-    for text in _OVER_A_LATER_NAME[:2]:
+def test_the_harnesss_two_texts_and_the_open_quote_redact_to_one_marker() -> None:
+    for text in [*_OVER_A_LATER_NAME[:2], _UNDER_AN_OPEN_QUOTE[0]]:
         assert redact_credentials(text) == "A_TOKEN='<a redacted value>'", text
 
 
@@ -1014,8 +1035,8 @@ _LATER_NAME_SHAPE = [
 def test_every_token_either_pass_hides_is_hidden(monkeypatch) -> None:
     # Seeded fuzz, 20,000 texts, half of them the shape (a name, a piece, what the word goes on
     # with after its close, a quoted later name, a token): no token shows that the pass with the
-    # piece alone or the pass without it alone hides, and the pass without it bites (texts the
-    # first alone shows a token of).
+    # piece alone or `main`'s pass alone hides, and `main`'s bites (texts the first alone shows a
+    # token of).
     rng = random.Random(1058)
 
     def fuzz(count: int) -> str:
@@ -1031,10 +1052,10 @@ def test_every_token_either_pass_hides_is_hidden(monkeypatch) -> None:
     texts = [fuzz(rng.randint(1, 16)) for _ in range(10_000)] + [shape() for _ in range(10_000)]
     both = [redact_credentials(t) for t in texts]
     with monkeypatch.context() as patch:
-        patch.setattr(logfmt, "_ESCAPED_QUOTE", "\x00no text holds this\x00")
+        _the_pass_alone(patch, pieces=True)
         with_the_piece = [redact_credentials(t) for t in texts]
     with monkeypatch.context() as patch:
-        patch.setattr(logfmt, "_escaped_quote_end", lambda text, at: None)
+        _the_pass_alone(patch, pieces=False)
         without_it = [redact_credentials(t) for t in texts]
 
     def shows(line: str) -> list[int]:

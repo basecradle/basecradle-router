@@ -464,15 +464,15 @@ BACK = (
 )
 
 #: Where both readings hide the text, the first (`f`) and then the gap reading (`g`) on what it
-#: wrote, in the text's own places (`logfmt._hidden`).
+#: wrote (`$own` over each span), in the text's own places (`logfmt._hidden`).
 PASS = (
-    "def pass(f; g): . as $t | f as $f | ($t | write($f; $o) | g | back($f; $o | length))"
-    " + $f | union;"
+    "def pass(f; g; $own): . as $t | f as $f"
+    " | ($t | write($f; $own) | g | back($f; $own | length)) + $f | union;"
 )
 
-#: Both passes, with a JSON-escaped piece (`f`) and, where the text holds a backslash before a
-#: `"`, the only place one opens, without one (`g`), united (`logfmt._read_twice`, #578).
-BOTH = 'def both(f; g): if index("\\\\\\"") then [f, g] | add | union else f end;'
+#: Both passes on every reply, with a JSON-escaped piece and `$o` (`f`) and as `main` made them,
+#: without one and with the marker itself (`g`), united (`logfmt._read_twice`, #578).
+BOTH = "def both(f; g): [f, g] | add | union;"
 
 
 def gspans_first(name: str, farther: str) -> str:
@@ -524,10 +524,10 @@ def program_jq(
 ) -> str:
     """The fallback's program, reading `units` assignments per search (or by `readings`).
 
-    Both readings, the first and then the gap reading on what it wrote (`$o` over each span it
-    marks), make one pass (`PASS`); the passes are made with a JSON-escaped piece and without one,
-    and `$r` goes over every span either hides (`BOTH`, #578); then a canary-length run still
-    standing after a name is redacted."""
+    Both readings, the first and then the gap reading on what it wrote, make one pass (`PASS`);
+    two are made, with a JSON-escaped piece and `$o` over each span the first marks, and as `main`
+    made them, without one and with `$r`, and `$r` goes over every span either hides (`BOTH`,
+    #578); then a canary-length run still standing after a name is redacted."""
     readings = readings or " ".join(
         [
             redactor(units, gap, name="first_reading", spans=True, farther="farther"),
@@ -540,9 +540,9 @@ def program_jq(
         'fromjson? | select(type == "object" and .type == "result") | .result | strings'
         f' | "{CREDENTIAL_NAME}" as $n | "{MARKER}" as $r | {OWN_CHOICE}'
         f" | {FARTHERS} {UNION} {WRITE} {BACK} {PASS} {BOTH} {readings}"
-        f' write(both(pass(first_reading("{VALUE_PLAIN}"); gap_reading({with_own(VALUE)}));'
+        f' write(both(pass(first_reading("{VALUE_PLAIN}"); gap_reading({with_own(VALUE)}); $o);'
         f' pass(first_reading_np("{without_the_piece(VALUE_PLAIN)}");'
-        f" gap_reading({with_own(without_the_piece(VALUE))}))); $r)"
+        f" gap_reading({with_own(without_the_piece(VALUE), '$r')}); $r)); $r)"
         f' | redact("{RUN}") | {cut}'
     )
 
