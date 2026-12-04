@@ -787,11 +787,16 @@ def test_a_run_that_carries_a_value_to_the_first_readings_character_takes_it_who
 
 
 def test_a_text_that_holds_the_first_readings_character_is_read_with_the_marker() -> None:
-    # As before #578, and the character itself is left as it stands.
+    # As before #578, and the character itself is left as it stands. The gap reading still cuts
+    # the first reading's marker, but its span is read back into the text (`logfmt._back`), so
+    # the marker goes over the same characters as before, written once and whole.
     for text in CUT_MARKER_SHAPES:
         held = f"{text} {logfmt.OWN}"
-        assert redact_credentials(held) == _before_578(held)
-        assert redact_credentials(held).endswith(f" {logfmt.OWN}")
+        assert (
+            _before_578(held)
+            == f"A_TOKEN='<a redacted value>' redacted value>' next=1 {logfmt.OWN}"
+        )
+        assert redact_credentials(held) == f"A_TOKEN='<a redacted value>' next=1 {logfmt.OWN}"
     assert (
         redact_credentials(f"A_TOKEN=x {logfmt.OWN}")
         == f"A_TOKEN='<a redacted value>' {logfmt.OWN}"
@@ -945,3 +950,126 @@ def test_a_json_escaped_value_is_never_read_shorter_than_before(monkeypatch) -> 
         sum(a.count(FAKE_TOKEN) < b.count(FAKE_TOKEN) for a, b in zip(now, before, strict=True))
         >= 500
     )
+
+
+# --- a name a lengthened value reads as text (#578, from basecradle-harness#1058) -----------------
+
+#: The harness's two texts (basecradle-harness#1058) and the same shape in a line and in a record:
+#: a JSON-escaped piece lengthens the value, the word goes on after the piece's close and opens a
+#: quote over a later name, and in the pass with the piece that name is text, never searched. The
+#: pass without the piece ends the value inside the piece, reads the name, and hides its value.
+_OVER_A_LATER_NAME = [
+    "A_TOKEN=\\\"a b\\\",'B_TOKEN=' K9leakedsecret",
+    'A_TOKEN=\\"a b\\"\\\\"B_TOKEN=" K9leakedsecret',
+    "x A_TOKEN=\\\"a b\\\",'B_TOKEN=' K9leakedsecret next=1",
+    '{"cmd": "A_TOKEN=\\"a b\\",\'B_TOKEN=\' K9leakedsecret", "rc": 0}',
+]
+
+
+@pytest.mark.parametrize("text", _OVER_A_LATER_NAME)
+def test_a_value_after_a_name_a_lengthened_value_reads_as_text_is_hidden(
+    text: str, canary, monkeypatch
+) -> None:
+    lines = [
+        redact_credentials(text),
+        log_fields(detail=text),
+        bounded(text),
+        *quoted(text),
+        *translate(tool_run(text)),
+    ]
+    assert not any("K9leaked" in line for line in lines), lines
+    assert all(whole(line) for line in lines), lines
+    assert silent(canary, *lines)
+    # The pass with the piece alone, as pull request 583 first read it, shipped the value.
+    monkeypatch.setattr(logfmt, "_ESCAPED_QUOTE", "\x00no text holds this\x00")
+    assert "K9leakedsecret" in redact_credentials(text)
+
+
+def test_the_harnesss_two_texts_redact_to_one_marker() -> None:
+    for text in _OVER_A_LATER_NAME[:2]:
+        assert redact_credentials(text) == "A_TOKEN='<a redacted value>'", text
+
+
+#: The pieces of a fuzzed text around a value a piece lengthens: escaped quotes at two depths, the
+#: quotes and quoted names a word opens after a close, and four fabricated tokens to count apart.
+_TOKENS = ["K9aaaa0001", "K9bbbb0002", "K9cccc0003", "K9dddd0004"]
+_LATER_NAME_PIECES = [
+    "A_TOKEN=", "API_KEY=", "x ", "x,", '\\"a b\\"', '\\"a\\"', '\\\\\\"a b\\\\\\"', ",", " ", "\t",
+    "\n", "'B_TOKEN='", '"B_TOKEN="', "'B_TOKEN=", '"B_TOKEN=', '\\\\"B_TOKEN="', "'", '"', '\\"',
+    "\\", "'q'", "}", "]", ";", "next=1", "Bearer ", "B_TOKEN= ", "x,B_TOKEN=", "$(", ")", "`",
+    *_TOKENS,
+]  # fmt: skip
+
+#: The shape, piece by piece: a lengthened value, what its word goes on with after the close, the
+#: opener of the quote over the later name, that quote's close, and what stands before the token.
+_LATER_NAME_SHAPE = [
+    ['\\"a b\\"', '\\"a\\"', '\\\\\\"a b\\\\\\"'],
+    ["", ",", ";", "x", "]"],
+    ["'", '"', '\\\\"', "`", "$("],
+    ["'", '"', "`", ")", ""],
+    [" ", "\t", ""],
+]
+
+
+def test_every_token_either_pass_hides_is_hidden(monkeypatch) -> None:
+    # Seeded fuzz, 20,000 texts, half of them the shape (a name, a piece, what the word goes on
+    # with after its close, a quoted later name, a token): no token shows that the pass with the
+    # piece alone or the pass without it alone hides, and the pass without it bites (texts the
+    # first alone shows a token of).
+    rng = random.Random(1058)
+
+    def fuzz(count: int) -> str:
+        return "".join(rng.choice(_LATER_NAME_PIECES) for _ in range(count))
+
+    def shape() -> str:
+        value, glue, opener, close, blank = (rng.choice(each) for each in _LATER_NAME_SHAPE)
+        return (
+            f"{fuzz(rng.randint(0, 3))}A_TOKEN={value}{glue}{opener}B_TOKEN={close}{blank}"
+            f"{rng.choice(_TOKENS)}{fuzz(rng.randint(0, 4))}"
+        )
+
+    texts = [fuzz(rng.randint(1, 16)) for _ in range(10_000)] + [shape() for _ in range(10_000)]
+    both = [redact_credentials(t) for t in texts]
+    with monkeypatch.context() as patch:
+        patch.setattr(logfmt, "_ESCAPED_QUOTE", "\x00no text holds this\x00")
+        with_the_piece = [redact_credentials(t) for t in texts]
+    with monkeypatch.context() as patch:
+        patch.setattr(logfmt, "_escaped_quote_end", lambda text, at: None)
+        without_it = [redact_credentials(t) for t in texts]
+
+    def shows(line: str) -> list[int]:
+        return [line.count(token) for token in _TOKENS]
+
+    assert [
+        t
+        for t, a, b, c in zip(texts, both, with_the_piece, without_it, strict=True)
+        if any(x > min(y, z) for x, y, z in zip(shows(a), shows(b), shows(c), strict=True))
+    ] == []
+    assert all(whole(line) for line in both)
+    assert sum(shows(a) != shows(b) for a, b in zip(both, with_the_piece, strict=True)) >= 200
+
+
+def test_a_gap_readings_span_is_read_back_into_the_text() -> None:
+    # The first reading marked 2..5 and 8..9. Written one character a mark, what it wrote reads
+    # 0 1 | M | 5 6 7 | M | 9 …; written three, 0 1 | M M M | 5 6 7 | M M M | 9 ….
+    first = [(2, 5), (8, 9)]
+    for spans, back in [
+        ([(2, 3)], [(2, 5)]),
+        ([(3, 5)], [(5, 7)]),
+        ([(0, 7)], [(0, 9)]),
+        ([(7, 8)], [(9, 10)]),
+        ([(0, 1), (3, 4), (7, 9)], [(0, 1), (5, 6), (9, 11)]),
+    ]:
+        assert list(logfmt._back(spans, first, 1)) == back, spans
+    # A span that starts or ends inside a mark takes the mark's whole span.
+    assert list(logfmt._back([(3, 6)], first, 3)) == [(2, 6)]
+    assert list(logfmt._back([(6, 9)], first, 3)) == [(6, 9)]
+    assert list(logfmt._back([(5, 12)], first, 3)) == [(5, 10)]
+
+
+def test_spans_that_overlap_or_touch_are_one() -> None:
+    assert list(logfmt._union([(0, 2), (1, 3), (3, 4), (6, 8), (7, 7), (9, 10)])) == [
+        (0, 4),
+        (6, 8),
+        (9, 10),
+    ]

@@ -665,6 +665,47 @@ def test_the_fallback_reads_a_json_escaped_value_as_the_translator_does(seed: in
     assert out == [line for reply in replies for line in fallback_quoted(reply)]
 
 
+#: What stands before and after the shape of a value a piece lengthens over a later name (#578).
+_LATER_NAME_GLUE = ["", "x", "abc", " ", ",", "next=1 ", "Bearer ", "\t", "'q'"]
+
+
+@needs_jq
+@pytest.mark.parametrize("seed", [1058, 1059])
+def test_the_fallback_hides_what_either_pass_hides_as_the_translator_does(
+    seed: int, monkeypatch
+) -> None:
+    # Seeded fuzz, 3,000 replies of the shape (basecradle-harness#1058): a value a JSON-escaped
+    # piece lengthens, then a quote over a later name and its value. The fallback makes both of its
+    # passes, with the piece and without it, and hides what either hides, as the translator does;
+    # and the shape bites (replies the pass with the piece alone reads otherwise).
+    import fallback_rule
+    from basecradle_router import logfmt
+    from test_credential_redaction import _LATER_NAME_SHAPE, _TOKENS
+
+    rng = random.Random(seed)
+
+    def reply() -> str:
+        value, glue, opener, close, blank = (rng.choice(each) for each in _LATER_NAME_SHAPE)
+        return (
+            f"{rng.choice(_LATER_NAME_GLUE)}A_TOKEN={value}{glue}{opener}B_TOKEN={close}{blank}"
+            f"{rng.choice(_TOKENS)}{rng.choice(_LATER_NAME_GLUE)} end"
+        )
+
+    replies = [reply() for _ in range(3_000)]
+    jq = shutil.which("jq")
+    assert jq
+    out = subprocess.run(
+        [jq, "-R", "-r", fallback_rule.PROGRAM_JQ],
+        input="".join(json.dumps({"type": "result", "result": r}) + "\n" for r in replies),
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.split("\n")[:-1]
+    assert out == [line for r in replies for line in fallback_quoted(r)]
+    monkeypatch.setattr(logfmt, "_ESCAPED_QUOTE", "\x00no reply holds this\x00")
+    assert out != [line for r in replies for line in fallback_quoted(r)]
+
+
 @needs_jq
 @pytest.mark.parametrize(
     ("run", "left"),
@@ -713,13 +754,16 @@ def test_the_fallback_reads_a_long_run_of_scheme_words_in_linear_time(
         "x=1 MY_API_KEY='a b'\n",
     ],
 )
-def test_the_fallback_reads_many_assignments_in_seconds(tmp_path: Path, assignment: str) -> None:
+@pytest.mark.parametrize(("count", "tail"), [(40_000, ""), (20_000, '\\"')])
+def test_the_fallback_reads_many_assignments_in_seconds(
+    tmp_path: Path, assignment: str, count: int, tail: str
+) -> None:
     # `gsub` cost the text's length for each assignment: 4,000 took over a second, 40,000 minutes
     # (#505). The redaction reads 256 a search, and `stream` times out at 60 s. Each value a gap
     # follows costs a compiled gap reading of its window (#578): 15 to 19 s here, where it was
-    # 3 to 5.
-
-    reply = assignment * 40_000
+    # 3 to 5. A reply that holds a `\\"` is read by both passes, with the piece and without it
+    # (#578): nearly twice the time, 14 to 16 s for half as many.
+    reply = assignment * count + tail
     started = time.monotonic()
     out = _fallback(tmp_path, reply)
     assert time.monotonic() - started < 45.0
