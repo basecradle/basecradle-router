@@ -717,3 +717,394 @@ def test_a_gap_longer_than_the_window_never_hides_the_value_after_it(gap: str, c
         out = log_fields(detail=text)
         assert "secrettoken1" not in out, out[-80:]
         assert "secrettoken1" not in "".join(quoted(text))
+
+
+# --- every marker whole (#578) --------------------------------------------------------------------
+
+#: The issue's two shapes (#578): a quote the gap reading opens before a name ran into the marker
+#: the first reading wrote for that name, closed on its opening `'`, and the marker's tail shipped
+#: behind the gap reading's own (`A_TOKEN='<a redacted value>' redacted value>' next=1`).
+CUT_MARKER_SHAPES = [
+    "A_TOKEN=\n'q B_TOKEN=fabricatedSecret01 next=1",
+    "A_TOKEN= 'q B_TOKEN=fabricatedSecret01 next=1",
+]
+
+_MARKER_HEAD, _MARKER_TAIL = REDACTED_VALUE[:6], REDACTED_VALUE[-8:]
+
+
+def whole(text: str) -> bool:
+    """Whether every piece of the marker in ``text`` stands in a whole marker, and no
+    :data:`logfmt.OWN` the first reading wrote is left."""
+    count = text.count(REDACTED_VALUE)
+    return (
+        text.count(_MARKER_HEAD) == count
+        and text.count(_MARKER_TAIL) == count
+        and logfmt.OWN not in text
+    )
+
+
+def _before_578(text: str) -> str:
+    """The print site as it read before #578: the first reading wrote the marker itself."""
+    return logfmt._redacted(logfmt._redacted(text, gap=False), gap=True)
+
+
+@pytest.mark.parametrize("text", CUT_MARKER_SHAPES)
+def test_a_quote_the_gap_reading_opens_never_cuts_a_marker(text: str, canary) -> None:
+    # The quote opened before `B_TOKEN=` runs to the text's end, as a quote left open does, and
+    # takes the first reading's marker with it whole: one marker, directly after the first name.
+    assert not whole(_before_578(text))
+    assert redact_credentials(text) == "A_TOKEN='<a redacted value>'"
+    lines = [log_fields(detail=text), bounded(text), *quoted(text), *translate(tool_run(text))]
+    assert all(whole(line) for line in lines), lines
+    assert not any("fabricatedSecret01" in line for line in lines), lines
+    assert silent(canary, *lines)
+
+
+def test_a_marker_the_first_reading_wrote_is_kept_as_a_marker_is() -> None:
+    # The first reading's character is read where it stands as its marker is: the whole value, so
+    # nothing after it is read on from it, a word after a tab included (#578).
+    for text, redacted in [
+        ('A_TOKEN="a b"\tz next=1', "A_TOKEN='<a redacted value>'\tz next=1"),
+        ("A_TOKEN= 'q'B_TOKEN=x next=1", "A_TOKEN='<a redacted value>' next=1"),
+        ("A_TOKEN= B_TOKEN=x next=1", "A_TOKEN='<a redacted value>' next=1"),
+    ]:
+        assert redact_credentials(text) == _before_578(text) == redacted, text
+
+
+def test_a_run_that_carries_a_value_to_the_first_readings_character_takes_it_whole() -> None:
+    # A word no lead reading crosses a tab from, so the canary's run carries the value on, to the
+    # character where a later name's marker went: the value takes it whole, never ends before it
+    # and leaves it in the line (#578's review).
+    for text, redacted in [
+        (
+            "A_TOKEN= x(a'b')\tB_TOKEN=fabricatedSecret01 next=1",
+            "A_TOKEN='<a redacted value>' next=1",
+        ),
+        ("A_TOKEN=\nx(a'b')\tB_TOKEN=abc", "A_TOKEN='<a redacted value>'"),
+    ]:
+        assert redact_credentials(text) == redacted, text
+        assert redact_credentials(redacted) == redacted
+
+
+def test_a_text_that_holds_the_first_readings_character_is_read_with_the_marker() -> None:
+    # As before #578, and the character itself is left as it stands. The gap reading still cuts
+    # the first reading's marker, but its span is read back into the text (`logfmt._back`), so
+    # the marker goes over the same characters as before, written once and whole.
+    for text in CUT_MARKER_SHAPES:
+        held = f"{text} {logfmt.OWN}"
+        assert (
+            _before_578(held)
+            == f"A_TOKEN='<a redacted value>' redacted value>' next=1 {logfmt.OWN}"
+        )
+        assert redact_credentials(held) == f"A_TOKEN='<a redacted value>' next=1 {logfmt.OWN}"
+    assert (
+        redact_credentials(f"A_TOKEN=x {logfmt.OWN}")
+        == f"A_TOKEN='<a redacted value>' {logfmt.OWN}"
+    )
+
+
+def test_no_writer_ever_ships_a_cut_marker(canary) -> None:
+    # Seeded fuzz over names, gaps, quotes left open and closed, scheme words and record breaks:
+    # every marker a writer ships is whole, no line is one the canary reads, and the fuzz holds
+    # texts the reading before #578 cut a marker in.
+    rng = random.Random(578)
+    pieces = [
+        "A_TOKEN=", "B_TOKEN=", "DB_PASSWORD=", "x,", " ", "  ", "\t", "\xa0", "\x1b", "\x00",
+        "\n", "\r\n", "\u2028", "'q ", "`q ", '"q ', "$(q ", "'q'", "abc", "Bearer ", "Bearer\n",
+        "x\t", ",", "}", "=", "next=1", "y" * 9, "x(a'b')", "(a'b')",
+        # The issue's shape, weighted: a gap after a name, then a quote left open before a name.
+        "A_TOKEN= ", "A_TOKEN=\n", "'q ", "`q ", "B_TOKEN=abc ",
+    ]  # fmt: skip
+    cut_before = 0
+    for _ in range(6000):
+        text = "".join(rng.choice(pieces) for _ in range(rng.randint(1, 16)))
+        cut_before += not whole(_before_578(text))
+        lines = [redact_credentials(text), log_fields(error=text), bounded(text), *quoted(text)]
+        assert all(whole(line) for line in lines), (text, lines)
+        assert silent(canary, *lines), (text, lines)
+    assert cut_before >= 40, cut_before
+
+
+# --- a JSON-escaped value (#580) ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "redacted"),
+    [
+        # The issue's three rows: the value goes whole, and the word goes on after its close as a
+        # shell word: a `"` there opens a quote, as before #580, so the record after it goes too.
+        ('{"m":"API_KEY=\\"a b\\"","n":"keep"}', '{"m":"API_KEY=\'<a redacted value>\''),
+        (
+            '{"cmd": "export OPENAI_API_KEY=\\"K9abc K9def\\"", "rc": 0, "note": "keep this"}',
+            '{"cmd": "export OPENAI_API_KEY=\'<a redacted value>\' this"}',
+        ),
+        (
+            '{"cmd": "export API_KEY=\\"K9abc\\"", "rc": 0}',
+            '{"cmd": "export API_KEY=\'<a redacted value>\'',
+        ),
+        # Escaped twice: the piece's own depth, and a blank after it ends the word.
+        (
+            '{\\"m\\":\\"API_KEY=\\\\\\"a b\\\\\\" x\\",\\"n\\":1}',
+            '{\\"m\\":\\"API_KEY=\'<a redacted value>\' x\\",\\"n\\":1}',
+        ),
+        (
+            '{\\"m\\":\\"API_KEY=\\\\\\"a b\\\\\\"\\",\\"n\\":1}',
+            '{\\"m\\":\\"API_KEY=\'<a redacted value>\'',
+        ),
+        # A close at a word's end; the word goes on past a `,` as a shell word does.
+        ('A_TOKEN=\\"a b\\" next=1', "A_TOKEN='<a redacted value>' next=1"),
+        ('A_TOKEN=\\"a b\\",x next=1', "A_TOKEN='<a redacted value>' next=1"),
+        # A quote escaped deeper than its own is the piece's, and so is a `$` before no `{`.
+        ('A_TOKEN=\\"a \\\\\\"b\\\\\\" c\\" next=1', "A_TOKEN='<a redacted value>' next=1"),
+        ('A_TOKEN=\\"a $b c\\" next=1', "A_TOKEN='<a redacted value>' next=1"),
+        # Nothing opens: no close, a close no word's end follows, a bare quote, a record break.
+        ('A_TOKEN=\\"a b next=1', "A_TOKEN='<a redacted value>' b next=1"),
+        ('A_TOKEN=\\"a b\\"c d', "A_TOKEN='<a redacted value>' b\\\"c d"),
+        ('A_TOKEN=\\"a "b\\" c', "A_TOKEN='<a redacted value>' \"b\\\" c"),
+        ('A_TOKEN=\\"a\nb\\" c', "A_TOKEN='<a redacted value>'\nb\\\" c"),
+        # Nor where the shell word would open a context inside it, so it is never read shorter
+        # than before: a `'`, a backquote, a `(`, a `${`, a quote after an even run.
+        ('A_TOKEN=\\"it\'s a\\" next=1', "A_TOKEN='<a redacted value>'"),
+        ('A_TOKEN=\\"a `b`\\" next=1', "A_TOKEN='<a redacted value>' `b`\\\" next=1"),
+        ('A_TOKEN=\\"a (b)\\" next=1', "A_TOKEN='<a redacted value>' (b)\\\" next=1"),
+        ('A_TOKEN=\\"a ${b}\\" next=1', "A_TOKEN='<a redacted value>' ${b}\\\" next=1"),
+        ('A_TOKEN=\\"a \\\\"b\\" next=1', "A_TOKEN='<a redacted value>' \\\\\"b\\\" next=1"),
+        # Inside a quote or a substitution `\\"` is the shell's escape, as before: a piece there
+        # could cross the context's close, and the word would no longer leave it where it did.
+        ('A_TOKEN=$(echo \\"a) b\\") next=1', "A_TOKEN='<a redacted value>' b\\\") next=1"),
+    ],
+)
+def test_a_json_escaped_value_goes_whole(text: str, redacted: str, canary) -> None:
+    assert redact_credentials(text) == redacted
+    assert redact_credentials(redacted) == redacted
+    assert silent(canary, redacted)
+
+
+@pytest.mark.parametrize("depth", [1, 2, 3, 4])
+def test_a_value_a_json_writer_escaped_goes_whole_at_every_depth(depth: int) -> None:
+    # The value's every word goes, and where a blank follows its close the record still parses at
+    # every depth with its other members, as `json.dumps` writes it once and then over again.
+    value: object = {"cmd": 'export API_KEY="K9fabricated K9second" && next', "note": "keep"}
+    for _ in range(depth):
+        value = json.dumps(value)
+    out = redact_credentials(str(value))
+    assert "K9fabricated" not in out and "K9second" not in out, out
+    for _ in range(depth):
+        out = json.loads(out)
+    assert out == {"cmd": "export API_KEY='<a redacted value>' && next", "note": "keep"}
+
+
+def test_a_json_escaped_value_is_read_in_linear_time() -> None:
+    # Each place is crossed by at most one failed reading per depth.
+    for piece in (
+        'A_TOKEN=\\"a ',
+        '\\"a\\"a',
+        '\\\\\\"a \\"',
+        '\\\\\\\\\\\\\\"x\\\\\\"',
+        '\\"a\\\\',
+    ):
+        _linear(redact_credentials, piece * 20_000)
+    # A run's tail opens nothing, so no reading of one depth crosses the next opener of it: a
+    # deeper quote's tail read as a depth-1 opener crossed every quote after it (#580's review).
+    _linear(redact_credentials, "A_TOKEN=" + '\\\\\\"a' * 40_000)
+    _linear(redact_credentials, "A_TOKEN=" + '\\"a\\\\' * 40_000)
+    # A run of backslashes is read in pairs, never counted again at each (#580's review).
+    _linear(redact_credentials, "A_TOKEN=x" + "\\" * 200_000)
+    _linear(redact_credentials, "A_TOKEN=x" + "\\" * 200_001 + '"a b\\" n')
+
+
+#: The pieces of a fuzzed text around a JSON-escaped value: escaped quotes at every depth, what the
+#: shell word opens on, the closes' ends, and fabricated tokens to count.
+_ESCAPED_TEXT_PIECES = [
+    "A_TOKEN=", "API_KEY=", "Bearer ", '\\"', '\\\\\\"', "\\" * 7 + '"', '\\\\"', '"', "'", "`",
+    "(", ")", "${", "}", "$", ",", ";", "]", " ", "\t", "\n", "\\", "x", "abc", FAKE_TOKEN,
+]  # fmt: skip
+
+
+def test_a_json_escaped_value_is_never_read_shorter_than_before(monkeypatch) -> None:
+    # Seeded fuzz, 20,000 texts, half of them an escaped value's shape (a name, an opener at one
+    # depth, fuzzed content, the close at a depth, fuzzed text after): no text shows a token the
+    # reading before #580 hid, and the piece bites (a text it hides more of).
+    rng = random.Random(580)
+
+    def fuzz(count: int) -> str:
+        return "".join(rng.choice(_ESCAPED_TEXT_PIECES) for _ in range(count))
+
+    def quote() -> str:
+        return "\\" * rng.choice([1, 3, 7]) + '"'
+
+    texts = [fuzz(rng.randint(1, 20)) for _ in range(10_000)] + [
+        f"{fuzz(rng.randint(0, 3))}API_KEY={quote()}{fuzz(rng.randint(0, 6))} {FAKE_TOKEN}"
+        f"{fuzz(rng.randint(0, 3))}{quote()}{fuzz(rng.randint(0, 6))}"
+        for _ in range(10_000)
+    ]
+    now = [redact_credentials(t) for t in texts]
+    monkeypatch.setattr(logfmt, "_escaped_quote_end", lambda text, at: None)
+    before = [redact_credentials(t) for t in texts]
+    assert [
+        t
+        for t, a, b in zip(texts, now, before, strict=True)
+        if a.count(FAKE_TOKEN) > b.count(FAKE_TOKEN)
+    ] == []
+    assert (
+        sum(a.count(FAKE_TOKEN) < b.count(FAKE_TOKEN) for a, b in zip(now, before, strict=True))
+        >= 500
+    )
+
+
+# --- a name a lengthened value reads as text (#578, from basecradle-harness#1058) -----------------
+
+#: The harness's two texts (basecradle-harness#1058) and the same shape in a line and in a record:
+#: a JSON-escaped piece lengthens the value, the word goes on after the piece's close and opens a
+#: quote over a later name, and in the pass with the piece that name is text, never searched. The
+#: pass without the piece ends the value inside the piece, reads the name, and hides its value.
+_OVER_A_LATER_NAME = [
+    "A_TOKEN=\\\"a b\\\",'B_TOKEN=' K9leakedsecret",
+    'A_TOKEN=\\"a b\\"\\\\"B_TOKEN=" K9leakedsecret',
+    "x A_TOKEN=\\\"a b\\\",'B_TOKEN=' K9leakedsecret next=1",
+    '{"cmd": "A_TOKEN=\\"a b\\",\'B_TOKEN=\' K9leakedsecret", "rc": 0}',
+]
+
+
+#: A quote the gap reading opens before a name that the whole marker closes no more (#578): the cut
+#: marker's `'` closed it on `main`, and the name after it was read; written whole, the name is text
+#: in the pass with the piece, and `main`'s pass hides its value.
+_UNDER_AN_OPEN_QUOTE = [
+    "A_TOKEN=\t 'q B_TOKEN=x C_TOKEN=\nK9leakedsecret",
+    "SECRET_KEY_BASE=\t 'q \xa0A_TOKEN=\\\"{\\\tB_TOKEN=\r\nK9leakedsecret",
+]
+
+
+def _the_pass_alone(patch: pytest.MonkeyPatch, *, pieces: bool) -> None:
+    """Make the redaction read only one pass: with the piece, or ``main``'s (``pieces``)."""
+    hidden = logfmt._hidden
+    patch.setattr(
+        logfmt,
+        "_hidden",
+        lambda text, own, *, pieces=True, keep=pieces: (
+            hidden(text, own, pieces=pieces) if pieces == keep else []
+        ),
+    )
+
+
+@pytest.mark.parametrize("text", _OVER_A_LATER_NAME + _UNDER_AN_OPEN_QUOTE)
+def test_a_value_after_a_name_a_lengthened_value_reads_as_text_is_hidden(
+    text: str, canary, monkeypatch
+) -> None:
+    lines = [
+        redact_credentials(text),
+        log_fields(detail=text),
+        bounded(text),
+        *quoted(text),
+        *translate(tool_run(text)),
+    ]
+    assert not any("K9leaked" in line for line in lines), lines
+    assert all(whole(line) for line in lines), lines
+    assert silent(canary, *lines)
+    # The pass with the piece alone, as pull request 583 first read it, shipped the value.
+    _the_pass_alone(monkeypatch, pieces=True)
+    assert "K9leakedsecret" in redact_credentials(text)
+
+
+def test_the_harnesss_two_texts_and_the_open_quote_redact_to_one_marker() -> None:
+    for text in [*_OVER_A_LATER_NAME[:2], _UNDER_AN_OPEN_QUOTE[0]]:
+        assert redact_credentials(text) == "A_TOKEN='<a redacted value>'", text
+
+
+#: The pieces of a fuzzed text around a value a piece lengthens: escaped quotes at two depths, the
+#: quotes and quoted names a word opens after a close, and four fabricated tokens to count apart.
+_TOKENS = ["K9aaaa0001", "K9bbbb0002", "K9cccc0003", "K9dddd0004"]
+_LATER_NAME_PIECES = [
+    "A_TOKEN=", "API_KEY=", "x ", "x,", '\\"a b\\"', '\\"a\\"', '\\\\\\"a b\\\\\\"', ",", " ", "\t",
+    "\n", "'B_TOKEN='", '"B_TOKEN="', "'B_TOKEN=", '"B_TOKEN=', '\\\\"B_TOKEN="', "'", '"', '\\"',
+    "\\", "'q'", "}", "]", ";", "next=1", "Bearer ", "B_TOKEN= ", "x,B_TOKEN=", "$(", ")", "`",
+    *_TOKENS,
+]  # fmt: skip
+
+#: The shape, piece by piece: a lengthened value, what its word goes on with after the close, the
+#: opener of the quote over the later name, that quote's close, and what stands before the token.
+_LATER_NAME_SHAPE = [
+    ['\\"a b\\"', '\\"a\\"', '\\\\\\"a b\\\\\\"'],
+    ["", ",", ";", "x", "]"],
+    ["'", '"', '\\\\"', "`", "$("],
+    ["'", '"', "`", ")", ""],
+    [" ", "\t", ""],
+]
+
+
+def test_every_token_either_pass_hides_is_hidden(monkeypatch) -> None:
+    # Seeded fuzz, 20,000 texts, half of them the shape (a name, a piece, what the word goes on
+    # with after its close, a quoted later name, a token): no token shows that the pass with the
+    # piece alone or `main`'s pass alone hides, and `main`'s bites (texts the first alone shows a
+    # token of).
+    rng = random.Random(1058)
+
+    def fuzz(count: int) -> str:
+        return "".join(rng.choice(_LATER_NAME_PIECES) for _ in range(count))
+
+    def shape() -> str:
+        value, glue, opener, close, blank = (rng.choice(each) for each in _LATER_NAME_SHAPE)
+        return (
+            f"{fuzz(rng.randint(0, 3))}A_TOKEN={value}{glue}{opener}B_TOKEN={close}{blank}"
+            f"{rng.choice(_TOKENS)}{fuzz(rng.randint(0, 4))}"
+        )
+
+    texts = [fuzz(rng.randint(1, 16)) for _ in range(10_000)] + [shape() for _ in range(10_000)]
+    both = [redact_credentials(t) for t in texts]
+    with monkeypatch.context() as patch:
+        _the_pass_alone(patch, pieces=True)
+        with_the_piece = [redact_credentials(t) for t in texts]
+    with monkeypatch.context() as patch:
+        _the_pass_alone(patch, pieces=False)
+        without_it = [redact_credentials(t) for t in texts]
+
+    def shows(line: str) -> list[int]:
+        return [line.count(token) for token in _TOKENS]
+
+    assert [
+        t
+        for t, a, b, c in zip(texts, both, with_the_piece, without_it, strict=True)
+        if any(x > min(y, z) for x, y, z in zip(shows(a), shows(b), shows(c), strict=True))
+    ] == []
+    assert all(whole(line) for line in both)
+    assert sum(shows(a) != shows(b) for a, b in zip(both, with_the_piece, strict=True)) >= 200
+
+
+def test_a_gap_readings_span_is_read_back_into_the_text() -> None:
+    # The first reading marked 2..5 and 8..9. Written one character a mark, what it wrote reads
+    # 0 1 | M | 5 6 7 | M | 9 …; written three, 0 1 | M M M | 5 6 7 | M M M | 9 ….
+    first = [(2, 5), (8, 9)]
+    for spans, back in [
+        ([(2, 3)], [(2, 5)]),
+        ([(3, 5)], [(5, 7)]),
+        ([(0, 7)], [(0, 9)]),
+        ([(7, 8)], [(9, 10)]),
+        ([(0, 1), (3, 4), (7, 9)], [(0, 1), (5, 6), (9, 11)]),
+        # Ending right before a mark leaves it; starting at one takes it from its start.
+        ([(0, 2)], [(0, 2)]),
+        ([(6, 7)], [(8, 9)]),
+    ]:
+        assert list(logfmt._back(spans, first, 1)) == back, spans
+    # A span that starts or ends inside a mark takes the mark's whole span.
+    assert list(logfmt._back([(3, 6)], first, 3)) == [(2, 6)]
+    assert list(logfmt._back([(6, 9)], first, 3)) == [(6, 9)]
+    assert list(logfmt._back([(5, 12)], first, 3)) == [(5, 10)]
+
+
+#: A text where the pass without the piece reads otherwise only if its gap reading, too, is made
+#: without the piece (found by the mutation run): each pass is whole, both its readings one way.
+_WHOLE_PASS = (
+    'B_TOKEN= Bearer\n\\A_TOKEN= \\"a b\\"\\\\"B_TOKEN="B_TOKEN= "B_TOKEN=\n\\"x,B_TOKEN= ;'
+)
+
+
+def test_each_pass_makes_both_its_readings_one_way() -> None:
+    assert redact_credentials(_WHOLE_PASS) == "B_TOKEN='<a redacted value>'"
+
+
+def test_spans_that_overlap_or_touch_are_one() -> None:
+    assert list(logfmt._union([(0, 2), (1, 3), (3, 4), (6, 8), (7, 7), (9, 10)])) == [
+        (0, 4),
+        (6, 8),
+        (9, 10),
+    ]

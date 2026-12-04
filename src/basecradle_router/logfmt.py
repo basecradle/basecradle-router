@@ -39,8 +39,9 @@ Live Tail whichever daemon emitted the line.
 
 from __future__ import annotations
 
+import heapq
 import re
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from types import MappingProxyType
@@ -166,6 +167,15 @@ _CREDENTIAL_NAME = re.compile(CREDENTIAL_NAME)
 #: so ``GH_TOKEN=<redacted>`` would be the finding it replaced.
 REDACTED_VALUE = "'<a redacted value>'"
 
+#: What the first reading writes where the marker goes, until the gap reading writes it (#578): one
+#: character, so the gap reading reads a marker the first wrote as one whole piece of a word and can
+#: never open or close a quote on it, cut it, or read on from it. U+FDD0 is a noncharacter, which
+#: Unicode reserves for a program's own use; the box writes the same one where its own marker goes
+#: (``tests/credential_rule.py``, ``OWN``, #566). A text that already holds one is read with the
+#: marker itself, as before #578, and the marker that goes over what it hid is still whole
+#: (:func:`_back`).
+OWN = "\ufdd0"
+
 #: Every character journald, or Python reading a line, starts a new record or line at; a CRLF is
 #: one. The translator cuts model-written text at these (``claude_stream.quoted``), and
 #: ``wake-runner``'s ``jq`` fallback splits by this pattern, spelled for jq (pinned by a test).
@@ -212,6 +222,13 @@ _GAP_ONLY = re.compile(_GAP_CLASS + "+")
 #: the canary's own stops, or at a record break, since no record holds a run across one.
 _CANARY_RUN = re.compile("[^" + re.escape(CANARY_VALUE_STOPS + _BREAK_CHARS) + "]*")
 
+#: The same run in a text that holds :data:`OWN` where a marker goes (#578): one that reaches it
+#: takes it and ends there, as the canary's run ends inside the marker, at its space; so a value the
+#: run carries to it takes the marker whole, and the run never reads on from a marker.
+_CANARY_RUN_TO_OWN = re.compile(
+    "[^" + re.escape(CANARY_VALUE_STOPS + _BREAK_CHARS + OWN) + "]*" + re.escape(OWN) + "?"
+)
+
 #: The characters that end an unquoted shell word: the shell's blanks and its newline.
 _SHELL_BLANKS = " \t\n"
 
@@ -222,7 +239,72 @@ _NAME_END = re.compile("(?:" + "|".join(CREDENTIAL_WORDS) + f")(?:{CREDENTIAL_TA
 _NAME_END_REACH = max(len(word) for word in CREDENTIAL_WORDS) + len(CREDENTIAL_TAIL) + 1
 
 
-def _shell_word_end(text: str, start: int) -> tuple[int, bool]:
+#: The runs of backslashes an escaped double quote is read after, ``2**d - 1`` at depth ``d``: what
+#: a JSON writer leaves before a quote it escapes, once and up to three times over (#580). The
+#: fleet's depths: the harness's ``_QUOTE_DEPTHS``, and the box's ``api[-_]?key=`` and ``x-api-key``
+#: readings (#564).
+_ESCAPED_QUOTE_RUNS = frozenset(2**depth - 1 for depth in (1, 2, 3, 4))
+
+#: What may follow an escaped quote's close, so that it closes there: a word's end (a blank, a
+#: ``,``, ``}``, ``)``, ``]`` or ``;``, a record break) or the close of the string it stands in (a
+#: ``"`` or a backslash), as the fleet reads a close after any opener but a raw ``"`` (#564).
+_ESCAPED_CLOSE_ENDS = frozenset(' \t,})];"\\' + _BREAK_CHARS)
+
+#: What an escaped quote's piece never holds (#580): a record break, a bare ``"``, and what opens a
+#: context in the shell word outside every quote (``'``, a backquote, ``(``, which ``$'`` and ``$(``
+#: begin with; ``${`` is the other), so that reading never reads on past the piece's close.
+_ESCAPED_SHUT = frozenset("\"'`(" + _BREAK_CHARS)
+
+
+def _escaped_quote_end(text: str, at: int) -> int | None:
+    """Where the piece an escaped double quote opens at ``at`` ends, past its close; or ``None``
+    when nothing opens there (#580).
+
+    A whole run of ``2**d - 1`` backslashes (no backslash before it) and a ``"`` opens a
+    JSON-escaped piece at depth ``d``, and a quote after exactly that run closes it, where a word's
+    end or the string's close follows. Inside it, a backslash run before anything but a quote is the
+    piece's, and so is a quote escaped deeper than its own (an odd run longer than the opener's). It
+    never crosses a bare ``"``, the line's own, a quote escaped less deeply, or a record break; nor
+    anything the shell word would open there (:data:`_ESCAPED_SHUT`, ``${``, a quote after an even
+    run): so the shell word, read as before #580, only ever ends inside the piece at a blank the
+    piece crosses, and leaves its close where the piece does, and the value is never shorter than
+    before. One that meets any of them before its close opens nothing, and the backslash is read as
+    an escape, as before. A run's tail opens nothing (``\\\\\\"`` is no depth-1 quote after an
+    escaped backslash), so every place a piece of a depth opens stops every reading of that depth:
+    each place is crossed by at most one failed reading per depth, and the reading is linear, in a
+    backtracking engine too."""
+    if at and text[at - 1] == "\\":
+        return None
+    n = len(text)
+    j = at
+    while j < n and text[j] == "\\":
+        j += 1
+    run = j - at
+    if run not in _ESCAPED_QUOTE_RUNS or j >= n or text[j] != '"':
+        return None
+    j += 1
+    while j < n:
+        c = text[j]
+        if c in _ESCAPED_SHUT or text.startswith("${", j):
+            return None
+        if c != "\\":
+            j += 1
+            continue
+        k = j
+        while k < n and text[k] == "\\":
+            k += 1
+        if k < n and text[k] == '"':
+            if k - j > run and (k - j) % 2:
+                j = k + 1  # a quote escaped deeper than its own: the piece's
+                continue
+            if k - j == run and (k + 1 == n or text[k + 1] in _ESCAPED_CLOSE_ENDS):
+                return k + 1
+            return None
+        j = k  # a run before no quote: the piece's
+    return None
+
+
+def _shell_word_end(text: str, start: int, *, pieces: bool = True) -> tuple[int, bool]:
     """Where the shell word from ``start`` ends: at a blank outside every quote, or the end.
 
     One word as the shell reads it, so a value is taken whole whatever surrounds it: a single- or
@@ -231,10 +313,17 @@ def _shell_word_end(text: str, start: int) -> tuple[int, bool]:
     tab outside every quote: the backslash is then the word's last character, since the canary's
     run crosses the tab and a scheme word after it is the value's, #502's review). Only a
     space, a tab or a newline ends an unquoted word, as in the shell, so no other character can cut
-    a value short. A quote or a substitution still open at a record break ends there: it is prose
-    (an apostrophe, a markdown backquote) far more often than a value that spans lines, and read
-    on it would hide the rest of a reply. Iterative, with its own stack, so no depth of nesting can
-    exhaust the interpreter's.
+    a value short. Outside every quote, a JSON-escaped double quote (``\\"``, at any of the fleet's
+    depths) opens a piece that goes to its close (:func:`_escaped_quote_end`, #580), so a value a
+    JSON writer escaped (``API_KEY=\\"a b\\"``) goes whole; the word goes on after the close, as a
+    shell word, so a ``"`` there (the close of the string the piece stands in) opens a quote, as
+    before, and the record after it goes with the value: never shorter than before. A piece that
+    never closes, or that holds what the word would open, opens nothing; and with ``pieces``
+    false, none opens at all, as before #580 (:func:`_hidden` reads every value both ways). A
+    quote or a substitution still open at a record break ends there: it is prose (an apostrophe, a
+    markdown backquote) far more often than a value that spans lines, and read on it would hide the
+    rest of a reply. Iterative, with its own stack, so no depth of nesting can exhaust the
+    interpreter's.
 
     The word also ends just past a credential name's ``=`` that stands outside every quote and
     substitution in it (``x,DB_PASSWORD=…``), and then says so: the rest of the word is that name's
@@ -261,6 +350,9 @@ def _shell_word_end(text: str, start: int) -> tuple[int, bool]:
                 stack.pop()
             i += 1
         elif c == "\\":
+            if pieces and not top and (escaped := _escaped_quote_end(text, i)) is not None:
+                i = escaped
+                continue
             if not top and text.startswith("\t", i + 1):
                 # A backslash before a tab is the word's last character (#502's review).
                 return i + 1, False
@@ -405,7 +497,26 @@ def _token_after_a_scheme_word(text: str, floor: int, end: int, gap: bool = Fals
     return blanks.end()
 
 
-def _value_end(text: str, start: int, gap: bool = False, past: int | None = None) -> int:
+def _kept_end(text: str, at: int, own: str) -> int | None:
+    """Where a marker at ``at`` ends, when the canary's run would end after it: the marker, or the
+    character the first reading wrote in its place (``own``, :data:`OWN`); else ``None``."""
+    for marker in (REDACTED_VALUE, own):
+        if text.startswith(marker, at):
+            after = at + len(marker)
+            if after == len(text) or text[after] in _MARKER_ENDS:
+                return after
+    return None
+
+
+def _value_end(
+    text: str,
+    start: int,
+    gap: bool = False,
+    past: int | None = None,
+    own: str = REDACTED_VALUE,
+    *,
+    pieces: bool = True,
+) -> int:
     """Where a credential's value from ``start`` ends: past every word the value reaches, each read
     whole as a shell word, and past the canary's run.
 
@@ -414,10 +525,13 @@ def _value_end(text: str, start: int, gap: bool = False, past: int | None = None
     break or a blank between a name's ``=`` and its value never leaves the value; and a scheme word
     reaches its token across a gap (:func:`_token_after_a_scheme_word`). A value that is nothing but
     a gap to the text's end is the canary's run alone. With ``past``, the walk stops as soon as the
-    value reaches past it: all :func:`_reaches_farther` asks.
+    value reaches past it: all :func:`_reaches_farther` asks. With ``pieces`` false, every word is
+    read with no JSON-escaped piece (:func:`_shell_word_end`).
 
     A value reaches its first word, after any tabs it opens with, unless it opens with a marker
-    where the canary's run would end after it, which is the whole value. From a word it reaches:
+    where the canary's run would end after it, which is the whole value: :data:`REDACTED_VALUE`,
+    or ``own``, the character the first reading writes in its place (:data:`OWN`, #578). From a
+    word it reaches:
 
     1. **Across a tab** to the next word, while the word is a lead word (:data:`_LEAD_WORD`): the
        canary's run crosses a tab, so a word after one is still the value's (#502). The next word
@@ -435,7 +549,8 @@ def _value_end(text: str, start: int, gap: bool = False, past: int | None = None
     walk stops where a word's shell reading runs past its lead word's tab (a ``${`` the lead word
     reads as plain text): the value already reaches that far. So the value is linear in its
     length."""
-    run_end = _CANARY_RUN.match(text, start).end()
+    canary_run = _CANARY_RUN if own == REDACTED_VALUE else _CANARY_RUN_TO_OWN
+    run_end = canary_run.match(text, start).end()
     end = run_end
     at = start
     while True:  # a value from `at`
@@ -448,13 +563,11 @@ def _value_end(text: str, start: int, gap: bool = False, past: int | None = None
                 # scheme word's gap: the canary's run is the whole value.
                 return end
             if at >= run_end:  # the canary's run from where the value starts, past its gap
-                run_end = _CANARY_RUN.match(text, at).end()
+                run_end = canary_run.match(text, at).end()
                 end = max(end, run_end)
         floor = at
-        if text.startswith(REDACTED_VALUE, at):
-            after = at + len(REDACTED_VALUE)
-            if after == len(text) or text[after] in _MARKER_ENDS:
-                return max(end, after)
+        if (kept := _kept_end(text, at, own)) is not None:
+            return max(end, kept)
         if not gap and (tabs := _TABS.match(text, at).end()) > at:
             if not _reached(text, tabs):
                 return end  # nothing after the tabs is the value's: a blank, a stop or a break
@@ -462,14 +575,14 @@ def _value_end(text: str, start: int, gap: bool = False, past: int | None = None
         while True:  # the words it reaches
             if past is not None and end > past:
                 return end
-            word_end, at_a_name = _shell_word_end(text, at)
+            word_end, at_a_name = _shell_word_end(text, at, pieces=pieces)
             end = max(end, word_end)
             if at_a_name:
                 break  # a credential name's `=`: its value is read as one from here
             if (token := _token_after_a_scheme_word(text, at, word_end, gap)) is not None:
                 at = token  # a word after the blanks, on the same record
                 if at >= run_end:
-                    run_end = _CANARY_RUN.match(text, at).end()
+                    run_end = canary_run.match(text, at).end()
                     end = max(end, run_end)
                 continue
             lead = _LEAD_WORD.match(text, at)
@@ -480,13 +593,13 @@ def _value_end(text: str, start: int, gap: bool = False, past: int | None = None
                     return end
                 at = floor = token
                 if at >= run_end:
-                    run_end = _CANARY_RUN.match(text, at).end()
+                    run_end = canary_run.match(text, at).end()
                     end = max(end, run_end)
                 continue
             at = lead.end()
         at = word_end
         if at >= run_end:
-            run_end = _CANARY_RUN.match(text, at).end()
+            run_end = canary_run.match(text, at).end()
             end = max(end, run_end)
 
 
@@ -494,11 +607,12 @@ def redact_credentials(text: str) -> str:
     """``text`` with every credential-named assignment's value replaced by :data:`REDACTED_VALUE`.
 
     The name stays. The value (:func:`_value_end`) is every shell word it reaches from the
-    character after the ``=`` (:func:`_shell_word_end`), so a quoted value or a ``"$(…)"`` goes
-    whole, and the canary's own run, so whatever the canary would read as the value is gone in every
-    record the text is written into, a prose line that keeps a tab included. It reaches across a tab
-    after a lead word (#502), past a bearer scheme word to its token (#497: any word ending in one,
-    #510), and into the value of a credential name standing in it outside a quote (#504's review).
+    character after the ``=`` (:func:`_shell_word_end`), so a quoted value, a ``"$(…)"`` or a value
+    a JSON writer escaped (``\\"a b\\"``, #580) goes whole, and the canary's own run, so whatever
+    the canary would read as the value is gone in every record the text is written into, a prose
+    line that keeps a tab included. It reaches across a tab after a lead word (#502), past a
+    bearer scheme word to its token (#497: any word ending in one, #510), and into the value of a
+    credential name standing in it outside a quote (#504's review).
     A gap of whitespace or control characters before a value, line breaks included, is the value's
     and is taken with it, so the marker stands directly after the name (#561): read by a second
     reading after the first, on what the first left. A word of prose after ``NAME= `` is the
@@ -507,48 +621,159 @@ def redact_credentials(text: str) -> str:
     (a tab, an escape) is still redacted.
     Linear in ``text``, and idempotent: a marker where the canary's run would end after it is a
     whole value, so a value redacted where it is bounded and again where it is rendered stays one
-    marker.
+    marker. Every marker is written whole (#578): the first reading writes one character in its
+    place (:data:`OWN`), which the gap reading reads as one piece, never cut. Both readings are
+    made once with a JSON-escaped piece and once without one, and every character either pass
+    hides is hidden (:func:`_hidden`).
     """
     if "=" not in text:
         return text
-    # Two readings, the gap reading after the first and on what it left (#561), never in its place:
-    # read in place, a value past a gap held a later name its reading took as text (inside a quote),
-    # and that name's own value shipped. The gap reading only writes a marker over what the first
-    # left, so the redaction never takes less than the first reading did alone, but for a value of
-    # gap characters alone the first leaves to it and it reads as empty (`B_KEY=<NUL><TAB>}`),
-    # which holds nothing to hide. The first leaves to
-    # it every value of gap characters alone, and every value the gap reading reaches farther from
-    # the same `=` (a marker there would be one the gap reading keeps), going on past that value as
-    # it always did.
-    return _redacted(_redacted(text, gap=False), gap=True)
+    return _read_twice(text)
 
 
-def _redacted(text: str, *, gap: bool, farther: bool = True) -> str:
-    """``text`` with each credential-named assignment's value, by one reading, made a marker. The
-    first reading (not ``gap``) leaves a value of gap characters alone to the gap reading, and with
-    ``farther`` every value that reading reaches farther. ``farther`` is off only in the tests'
-    model of ``wake-runner``'s ``jq`` fallback (``tests/fallback_rule.py``), which cannot read
-    farther within jq 1.7's cost: there a value past a scheme word's or an inner name's gap ships,
-    as before #561."""
+def _read_twice(text: str) -> str:
+    """``text`` read by the first reading, then by the gap reading on what it left, each marker the
+    first wrote whole.
+
+    Two readings, the gap reading after the first and on what it left (#561), never in its place:
+    read in place, a value past a gap held a later name its reading took as text (inside a quote),
+    and that name's own value shipped. The gap reading only writes a marker over what the first
+    left, so the redaction never takes less than the first reading did alone, but for a value of
+    gap characters alone the first leaves to it and it reads as empty (``B_KEY=<NUL><TAB>}``),
+    which holds nothing to hide. The first leaves to it every value of gap characters alone, and
+    every value the gap reading reaches farther from the same ``=`` (a marker there would be one the
+    gap reading keeps), going on past that value as it always did. ``wake-runner``'s ``jq`` fallback
+    reads farther by the same window (``tests/fallback_rule.py``, basecradle-router#578).
+
+    The first reading writes :data:`OWN` where its marker goes (#578). The gap reading visits every
+    name the first reading marked and keeps its :data:`OWN` as it keeps a marker, writing the marker
+    over it where it stands; one a quote or a value runs over goes whole with that span. So no
+    :data:`OWN` is left once both readings are done. Written as the marker itself, it was text the
+    gap reading read again: a quote that reading opened before a name (``A_TOKEN= 'q B_TOKEN=…``)
+    closed on the marker's opening ``'``, its value ended inside the marker, and the marker's tail
+    shipped behind the gap reading's own. A text that already holds :data:`OWN` is read with the
+    marker itself, as before #578.
+
+    Both readings make one pass (:func:`_hidden`), and two passes are made on every text: this
+    one, and ``main``'s before #578, without a JSON-escaped piece and with the marker written where
+    it stands. The marker goes over every character either pass hides, written from the spans each
+    reading marks, so it is written once over what both hid, and whole, and the redaction never
+    keeps a character ``main`` took (#578): a piece only lengthens a value, but the word a value
+    it lengthened reads on with can open a quote over a later name (``A_TOKEN=\\"a b\\",'B_TOKEN='
+    K9…``), and the marker written whole closes no quote the gap reading opened before a name
+    (``A_TOKEN=<TAB> 'q B_TOKEN=x C_TOKEN=<LF>K9…``, where the cut marker's ``'`` closed it and
+    ``C_TOKEN=`` was read): in each, that name is text and never searched in this pass, and its
+    value is hidden by ``main``'s.
+    """
+    own = REDACTED_VALUE if OWN in text else OWN
+    spans = heapq.merge(
+        _hidden(text, own, pieces=True), _hidden(text, REDACTED_VALUE, pieces=False)
+    )
+    return _written(text, list(_union(spans)), REDACTED_VALUE)
+
+
+def _hidden(text: str, own: str, *, pieces: bool) -> list[tuple[int, int]]:
+    """Where both readings, the first and then the gap reading on what it left, hide ``text``: the
+    spans the first marks, and the gap reading's spans read back into ``text`` (:func:`_back`), in
+    order, every two that overlap or touch made one.
+
+    :func:`_read_twice` makes the two readings twice, with a JSON-escaped piece
+    (:func:`_escaped_quote_end`) and ``own``, and as ``main`` made them, without one (``pieces``)
+    and with the marker itself, and hides every character either pass hides (#578, from
+    basecradle-harness#1058). Each pass is whole, both of its readings made one way: united reading
+    by reading instead, a value the first reading leaves to the gap reading in one pass
+    (:func:`_reaches_farther`) is marked short by the other, and the gap reading keeps that mark,
+    so the redaction took less than either pass alone."""
+    first = list(_marked(text, gap=False, own=own, pieces=pieces))
+    middle = _written(text, first, own)
+    gap = _marked(middle, gap=True, own=own, pieces=pieces)
+    return list(_union(heapq.merge(first, _back(gap, first, len(own)))))
+
+
+def _back(
+    spans: Iterable[tuple[int, int]], first: list[tuple[int, int]], own: int
+) -> Iterator[tuple[int, int]]:
+    """``spans``, read in the text the first reading wrote (``own`` characters over each of the
+    ``first`` spans), each read back into the text it read, in order. A span that starts or ends
+    inside a mark the first wrote takes that mark's whole span: so a gap reading that cuts a marker
+    the text already held (a text holding :data:`OWN` is read with the marker itself) hides the
+    whole value it stood for."""
+    i = 0
+    shift = 0  # how much farther a place in the text stands than in what the first wrote
+    starts: list[int] = []  # where each of the first's marks stands in what it wrote
+    for start, end in first:
+        starts.append(start - shift)
+        shift += end - start - own
+
+    def read_back(at: int, *, ends: bool) -> int:
+        nonlocal i
+        while i < len(first) and starts[i] + own <= at:
+            i += 1
+        if i < len(first) and (starts[i] < at if ends else starts[i] <= at):
+            return first[i][1] if ends else first[i][0]
+        if i == 0:
+            return at
+        return at + first[i - 1][1] - (starts[i - 1] + own)
+
+    for start, end in spans:
+        yield read_back(start, ends=False), read_back(end, ends=True)
+
+
+def _written(text: str, spans: Iterable[tuple[int, int]], marker: str) -> str:
+    """``text`` with ``marker`` over each of ``spans``, which are in order and apart."""
     out: list[str] = []
+    pos = 0
+    for start, end in spans:
+        out.append(text[pos:start])
+        out.append(marker)
+        pos = end
+    out.append(text[pos:])
+    return "".join(out)
+
+
+def _redacted(text: str, *, gap: bool, own: str = REDACTED_VALUE) -> str:
+    """``text`` with each value one reading marks (:func:`_marked`, with a JSON-escaped piece) made
+    a marker where it stands: the gap reading's :data:`REDACTED_VALUE`, the first reading's
+    ``own``. Each reading wrote its markers in place so before #578, and the tests read the marker
+    that cut by it; the reading is otherwise today's (the piece, the farther reading), so a test
+    measures the place a marker is written, never the reading before #580 or #578's window."""
+    return _written(
+        text, _marked(text, gap=gap, own=own, pieces=True), REDACTED_VALUE if gap else own
+    )
+
+
+def _marked(text: str, *, gap: bool, own: str, pieces: bool) -> Iterator[tuple[int, int]]:
+    """Where one reading marks each value, in order: the span from the character after a credential
+    name's ``=`` to the value's end (:func:`_value_end`), the next name searched for past it. The
+    first reading (not ``gap``) leaves a value of gap characters alone to the gap reading, and every
+    value that reading reaches farther (:func:`_read_twice`), and an empty value marks nothing."""
     pos = 0
     while (match := _CREDENTIAL_NAME.search(text, pos)) is not None:
         start = match.end()
-        end = _value_end(text, start, gap)
-        out.append(text[pos:start])
+        end = _value_end(text, start, gap, own=own, pieces=pieces)
         if end > start and (
             gap
             or not (
                 _GAP_ONLY.fullmatch(text, start, end)
-                or (farther and _reaches_farther(text, start, end))
+                or _reaches_farther(text, start, end, pieces=pieces)
             )
         ):
-            out.append(REDACTED_VALUE)
-        else:
-            out.append(text[start:end])  # left to the gap reading, which reads it farther
+            yield start, end
         pos = end
-    out.append(text[pos:])
-    return "".join(out)
+
+
+def _union(spans: Iterable[tuple[int, int]]) -> Iterator[tuple[int, int]]:
+    """``spans``, in order of their starts, with every two that overlap or touch made one."""
+    current: tuple[int, int] | None = None
+    for start, end in spans:
+        if current is not None and start <= current[1]:
+            current = (current[0], max(current[1], end))
+            continue
+        if current is not None:
+            yield current
+        current = (start, end)
+    if current is not None:
+        yield current
 
 
 #: How far past a value the gap reading is read to say whether it reaches farther (#561): a reading
@@ -558,19 +783,20 @@ def _redacted(text: str, *, gap: bool, farther: bool = True) -> str:
 FARTHER_WINDOW = 4096
 
 
-def _reaches_farther(text: str, start: int, end: int) -> bool:
+def _reaches_farther(text: str, start: int, end: int, *, pieces: bool = True) -> bool:
     """Whether the gap reading of the value from ``start`` reaches past ``end``, the first reading's
-    end, read within :data:`FARTHER_WINDOW` characters past it and no farther than it must. Only a
-    first reading that ends at a gap character can be read farther: the gap reading reads past a gap
-    only at a value's start, after an inner name's ``=`` and after a scheme word, and the first
-    reading ends at each of those right before the gap."""
+    end, read within :data:`FARTHER_WINDOW` characters past it and no farther than it must, with a
+    JSON-escaped piece or without one as the first reading was (``pieces``). Only a first reading
+    that ends at a gap character can be read farther: the gap reading reads past a gap only at a
+    value's start, after an inner name's ``=`` and after a scheme word, and the first reading ends
+    at each of those right before the gap."""
     if end >= len(text) or not _GAP_CHAR.match(text, end):
         return False
     # The window starts past the gap at the first reading's end, however long it runs, so a gap
     # longer than the window never hides the value after it.
     gap_end = _VALUE_GAP.match(text, end).end()
     window = text[start : gap_end + FARTHER_WINDOW]
-    return _value_end(window, 0, gap=True, past=end - start) > end - start
+    return _value_end(window, 0, gap=True, past=end - start, pieces=pieces) > end - start
 
 
 def _render_value(value: object) -> str:

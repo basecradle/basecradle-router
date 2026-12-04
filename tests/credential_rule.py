@@ -33,6 +33,9 @@ from basecradle_router.logfmt import (
     CREDENTIAL_WORDS,
     value_gap_class,
 )
+from basecradle_router.logfmt import (
+    OWN as PRINT_SITE_OWN,
+)
 
 #: Every record break, as each class spells it (`logfmt._BREAK_CHARS`, pinned by a test).
 BRK = r"\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}"
@@ -345,8 +348,9 @@ NOT_GAP = "[^" + GAP[1:]
 #: never open or close a quote on it, as the message's pass never reads its own output. U+FDD0 is a
 #: noncharacter, which Unicode reserves for a program's own use; no reading treats it as anything
 #: but a character of a word. It is written back as the marker at the field's end, and a field that
-#: already holds one is read with the marker itself, as before.
-OWN = "\\u{FDD0}"
+#: already holds one is read with the marker itself, as before. The print site's own (`logfmt.OWN`,
+#: #578), spelled for VRL, so both writers set aside one character.
+OWN = f"\\u{{{ord(PRINT_SITE_OWN):X}}}"
 BOX = "'<a value the box redacted>'"
 
 BLOCK = (
