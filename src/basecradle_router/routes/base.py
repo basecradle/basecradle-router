@@ -189,15 +189,18 @@ class DeliveryDecision(Enum):
     agent on the same stream already covered it (the line names that wake's delivery as
     ``into=``).
     ``DROPPED``: its route says the work it asked for has ended — the issue was closed,
-    say — so no session is launched for it (the line carries ``reason=``). Each is its
-    own line, so a delivery's whole fate reads off ``delivery=<id>``: one ``woke``, then
-    at most one of these.
+    say — so no session is launched for it (the line carries ``reason=``).
+    ``DISCARDED``: an operator threw it away while it waited — paused at a wake lock or
+    scheduled for a retry — with ``discard-wakes`` (#570; the line carries the operator's
+    ``reason=`` and ``by=``). Each is its own line, so a delivery's whole fate reads off
+    ``delivery=<id>``: one ``woke``, then at most one of these.
     """
 
     WOKE = "woke"
     IGNORED = "ignored"
     COALESCED = "coalesced"
     DROPPED = "dropped"
+    DISCARDED = "discarded"
 
 
 def log_delivery_decision(
