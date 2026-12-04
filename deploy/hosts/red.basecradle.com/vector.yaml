@@ -702,6 +702,29 @@ transforms:
               ""
           }
           scrub_pos = 0
+          replace_with(scrub_text, r'(?P<pre>[\s\S]*?)(?:(?i:x[-_]api[-_]?key)(?:\\*["\x27][\x{0}-\x{20}\x{7f}-\x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}-\x{2029}\x{202f}\x{205f}\x{3000}]*(?:=>|[:=,])|[\x{0}-\x{20}\x{7f}-\x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}-\x{2029}\x{202f}\x{205f}\x{3000}]*(?::|=>))[\x{0}-\x{20}\x{7f}-\x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}-\x{2029}\x{202f}\x{205f}\x{3000}]*b?(?:"(?:[^"\\\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}]|\\[^\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}])*(?P<close_dq>"(?:[\x20\t,}\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}]|\z))|\x27(?:[^\x27"\\\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}]|\\+[^\x27"\\\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}])*(?P<close_sq>\x27(?:[\x20\t,}\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}]|\z))|\\+"(?:[^"\\\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}]|\\+[^"\\\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}])*(?P<close_edq>\\+")|\\+\x27(?:[^\x27"\\\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}]|\\+[^\x27"\\\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}])*(?P<close_esq>\\+\x27)))') -> |header| {
+              if !scrub_failed {
+                  span_at = scrub_pos + length(string(header.pre) ?? "")
+                  span_to = scrub_pos + length(header.string)
+                  span_to = span_to - length(string(header.close_dq) ?? string(header.close_sq) ?? string(header.close_edq) ?? string(header.close_esq) ?? "")
+                  span_key = slice("000000000" + to_string(span_at), -9) ?? ""
+                  span_had = -1
+                  span_prior = get(scrub_spans, [span_key, 0]) ?? null
+                  if span_prior != null { span_had = to_int(span_prior) ?? -1 }
+                  if span_had < 0 && scrub_count >= scrub_most {
+                      scrub_failed = true
+                  } else if span_had < 0 || span_to > span_had {
+                      span_kind = "x"
+                      if span_had >= 0 { span_kind = string(get(scrub_spans, [span_key, 1]) ?? "x") ?? "x" }
+                      span_new, span_err = set(scrub_spans, [span_key], [span_to, span_kind])
+                      if span_err == null { scrub_spans = span_new } else { scrub_failed = true }
+                      if span_had < 0 { scrub_count = scrub_count + 1 }
+                  }
+              }
+              scrub_pos = scrub_pos + length(header.string)
+              ""
+          }
+          scrub_pos = 0
           replace_with(scrub_text, r'(?P<pre>[\s\S]*?)(?:(?i)(?P<label>api[-_]?key=)(?:(?P<kept>(?-i:(?:\x27<a\x20redacted\x20value>\x27|\x27<a\x20value\x20the\x20box\x20redacted>\x27))(?:[\x20\t",}\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}]|\z))|(?:(?-i:(?:\x27<a\x20redacted\x20value>\x27|\x27<a\x20value\x20the\x20box\x20redacted>\x27))?(?:\\*")?(?:bearer\s+)*(?:[^&\s"\\]|\\+[^&\s"\\])*?(?:bearer\s+(?:[^&\s"\\]|\\+[^&\s"\\])*?)?\\*api[-_]?key=)*(?:(?-i:(?:\x27<a\x20redacted\x20value>\x27|\x27<a\x20value\x20the\x20box\x20redacted>\x27))(?:[^&\x20\t",}\\\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}]|\\+[^&\x20\t",}\\\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}])*|(?:\\*")?(?:(?:bearer\s+)+(?:(?:[^&\s"\\]|\\+[^&\s"\\])*?bearer\s+[A-Za-z0-9._~+/\-]{8,}|(?:[^&\s"\x27`\x24\\]|\x24[^&\s"\x27({]|\\+[^&\s"\x27\\])(?:[^&\s"\\]|\\+[^&\s"\\])*)|(?:[^&\s"\\]|\\+[^&\s"\\])*?bearer\s+[A-Za-z0-9._~+/\-]{8,}|(?:[^&\s"\\]|\\+[^&\s"\\])+))))') -> |assignment| {
               if !scrub_failed {
                   span_at = scrub_pos + length(string(assignment.pre) ?? "")
@@ -767,6 +790,63 @@ transforms:
                       label_key = slice("000000000" + to_string(span_label), -9) ?? ""
                       if (get(scrub_spans, [label_key, 1]) ?? "") == "c" { span_from = span_label }
                       span_to = scrub_pos + length(assignment.string)
+                      span_key = slice("000000000" + to_string(span_from), -9) ?? ""
+                      span_had = -1
+                      span_prior = get(scrub_spans, [span_key, 0]) ?? null
+                      if span_prior != null { span_had = to_int(span_prior) ?? -1 }
+                      if span_had < 0 && scrub_count >= scrub_most {
+                          scrub_failed = true
+                      } else if span_had < 0 || span_to > span_had {
+                          span_kind = "a"
+                          if span_had >= 0 { span_kind = string(get(scrub_spans, [span_key, 1]) ?? "a") ?? "a" }
+                          span_new, span_err = set(scrub_spans, [span_key], [span_to, span_kind])
+                          if span_err == null { scrub_spans = span_new } else { scrub_failed = true }
+                          if span_had < 0 { scrub_count = scrub_count + 1 }
+                      }
+                  }
+              }
+              scrub_pos = scrub_pos + length(assignment.string)
+              ""
+          }
+          scrub_pos = 0
+          replace_with(scrub_text, r'(?P<pre>[\s\S]*?)(?:(?i)(?P<label>api[-_]?key=)[\x{0}-\x{20}\x{7f}-\x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}-\x{2029}\x{202f}\x{205f}\x{3000}]*(?:(?P<kept>(?-i:(?:\x27<a\x20redacted\x20value>\x27|\x27<a\x20value\x20the\x20box\x20redacted>\x27))(?:[\x20\t",}\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}]|\z))|(?:\\*")?(?-i:\x24\{(?:[^{}\"\\\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}]|\\[^\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}])*\})(?:[^&\s"\\]|\\+[^&\s"\\])*))') -> |assignment| {
+              if !scrub_failed {
+                  span_at = scrub_pos + length(string(assignment.pre) ?? "")
+                  if assignment.kept == null {
+                      span_from = span_at
+                      span_label = span_at + length(string(assignment.label) ?? "")
+                      label_key = slice("000000000" + to_string(span_label), -9) ?? ""
+                      if (get(scrub_spans, [label_key, 1]) ?? "") == "c" { span_from = span_label }
+                      span_to = scrub_pos + length(assignment.string)
+                      span_key = slice("000000000" + to_string(span_from), -9) ?? ""
+                      span_had = -1
+                      span_prior = get(scrub_spans, [span_key, 0]) ?? null
+                      if span_prior != null { span_had = to_int(span_prior) ?? -1 }
+                      if span_had < 0 && scrub_count >= scrub_most {
+                          scrub_failed = true
+                      } else if span_had < 0 || span_to > span_had {
+                          span_kind = "a"
+                          if span_had >= 0 { span_kind = string(get(scrub_spans, [span_key, 1]) ?? "a") ?? "a" }
+                          span_new, span_err = set(scrub_spans, [span_key], [span_to, span_kind])
+                          if span_err == null { scrub_spans = span_new } else { scrub_failed = true }
+                          if span_had < 0 { scrub_count = scrub_count + 1 }
+                      }
+                  }
+              }
+              scrub_pos = scrub_pos + length(assignment.string)
+              ""
+          }
+          scrub_pos = 0
+          replace_with(scrub_text, r'(?P<pre>[\s\S]*?)(?:(?i)(?P<label>api[-_]?key=)[\x{0}-\x{20}\x{7f}-\x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}-\x{2029}\x{202f}\x{205f}\x{3000}]*(?:(?P<kept>(?-i:(?:\x27<a\x20redacted\x20value>\x27|\x27<a\x20value\x20the\x20box\x20redacted>\x27))(?:[\x20\t",}\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}]|\z))|(?:"(?:[^"\\\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}]|\\[^\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}])*(?P<close_dq>"(?:[\x20\t,}\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}]|\z))|\x27(?:[^\x27"\\\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}]|\\+[^\x27"\\\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}])*(?P<close_sq>\x27(?:[\x20\t,}\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}]|\z))|\\+"(?:[^"\\\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}]|\\+[^"\\\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}])*(?P<close_edq>\\+")|\\+\x27(?:[^\x27"\\\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}]|\\+[^\x27"\\\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}])*(?P<close_esq>\\+\x27))))') -> |assignment| {
+              if !scrub_failed {
+                  span_at = scrub_pos + length(string(assignment.pre) ?? "")
+                  if assignment.kept == null {
+                      span_from = span_at
+                      span_label = span_at + length(string(assignment.label) ?? "")
+                      label_key = slice("000000000" + to_string(span_label), -9) ?? ""
+                      if (get(scrub_spans, [label_key, 1]) ?? "") == "c" { span_from = span_label }
+                      span_to = scrub_pos + length(assignment.string)
+                      span_to = span_to - length(string(assignment.close_dq) ?? string(assignment.close_sq) ?? string(assignment.close_edq) ?? string(assignment.close_esq) ?? "")
                       span_key = slice("000000000" + to_string(span_from), -9) ?? ""
                       span_had = -1
                       span_prior = get(scrub_spans, [span_key, 0]) ?? null
@@ -1050,11 +1130,11 @@ transforms:
                                   armor_window = slice(scrub_text, armor_at) ?? ""
                               }
                           }
-                          armor_open = parse_regex(armor_window, r'\A(?P<headers>(?:(?:\r\n|[\r\n]|\\+r\\+n|\\+[nr])(?:Proc-Type|DEK-Info|Comment|Version|Hash|Charset|MessageID):[ \t](?:[^\r\n\\]|\\+[^\\nr\r\n])*){0,8})(?P<body>(?:(?:[\x{0}-\x{20}\x{7f}-\x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}-\x{2029}\x{202f}\x{205f}\x{3000}]|\\+[nr])+[A-Za-z0-9+/=]{16,})*)') ?? {}
+                          armor_open = parse_regex(armor_window, r'\A(?P<headers>(?:(?:\r\n|[\r\n]|\\+r\\+n|\\+[nr])(?:Proc-Type|DEK-Info|Comment|Version|Hash|Charset|MessageID):[ \t](?:[^\r\n\\]|\\+[^\\nr\r\n])*){0,8})(?P<body>(?:(?:[\x{0}-\x{20}\x{7f}-\x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}-\x{2029}\x{202f}\x{205f}\x{3000}]|\\+[nrtf])+(?:[A-Za-z0-9+/=]|\\+/){16,})*)') ?? {}
                           armor_body = string(armor_open.body) ?? ""
                           armor_to = armor_at + length(string(armor_open.headers) ?? "") + length(armor_body)
                           if armor_body == "" {
-                              armor_open = parse_regex(armor_window, r'\A(?P<body>(?:(?:[\x{0}-\x{20}\x{7f}-\x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}-\x{2029}\x{202f}\x{205f}\x{3000}]|\\+[nr])+[A-Za-z0-9+/=]{16,})*)') ?? {}
+                              armor_open = parse_regex(armor_window, r'\A(?P<body>(?:(?:[\x{0}-\x{20}\x{7f}-\x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}-\x{2029}\x{202f}\x{205f}\x{3000}]|\\+[nrtf])+(?:[A-Za-z0-9+/=]|\\+/){16,})*)') ?? {}
                               armor_to = armor_at + length(string(armor_open.body) ?? "")
                           }
                       }
@@ -1098,8 +1178,13 @@ transforms:
                               armor_window = slice(armor_window, length(truncate(armor_window, armor_chars - 16384))) ?? ""
                           }
                       }
-                      armor_back = parse_regex(armor_window, r'(?:(?:\A|[^\\])(?P<body>(?:[A-Za-z0-9+/=]{16,}(?:[\x{0}-\x{20}\x{7f}-\x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}-\x{2029}\x{202f}\x{205f}\x{3000}]|\\+[nr])+)*[A-Za-z0-9+/=]+(?:[\x{0}-\x{20}\x{7f}-\x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}-\x{2029}\x{202f}\x{205f}\x{3000}]|\\+[nr])+(?:=[A-Za-z0-9+/]{4}(?:[\x{0}-\x{20}\x{7f}-\x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}-\x{2029}\x{202f}\x{205f}\x{3000}]|\\+[nr])+)?)|\\(?P<after>[A-Za-mo-qs-z0-9+/=](?:[A-Za-z0-9+/=]{15,}(?:[\x{0}-\x{20}\x{7f}-\x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}-\x{2029}\x{202f}\x{205f}\x{3000}]|\\+[nr])+(?:[A-Za-z0-9+/=]{16,}(?:[\x{0}-\x{20}\x{7f}-\x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}-\x{2029}\x{202f}\x{205f}\x{3000}]|\\+[nr])+)*[A-Za-z0-9+/=]+|[A-Za-z0-9+/=]*)(?:[\x{0}-\x{20}\x{7f}-\x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}-\x{2029}\x{202f}\x{205f}\x{3000}]|\\+[nr])+(?:=[A-Za-z0-9+/]{4}(?:[\x{0}-\x{20}\x{7f}-\x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}-\x{2029}\x{202f}\x{205f}\x{3000}]|\\+[nr])+)?))\z') ?? {}
-                      armor_body = string(armor_back.body) ?? string(armor_back.after) ?? ""
+                      armor_floor = armor_from - length(armor_window)
+                      armor_context_from = armor_floor - 23
+                      if armor_context_from < 0 { armor_context_from = 0 }
+                      armor_context = "     " + replace(slice(scrub_text, armor_context_from, armor_floor) ?? "", r'\A', "")
+                      armor_context = slice(armor_context, length(truncate(armor_context, strlen(armor_context) - 5))) ?? ""
+                      armor_back = parse_regex(armor_context + armor_window, r'(?:[\s\S]{4}[^\\u0-9A-Fa-f]|[\s\S]{3}[^\\]u|[\s\S]{3}[^u0-9A-Fa-f][0-9A-Fa-f]|[\s\S]{2}[^\\]u[0-9A-Fa-f]|[\s\S]{2}[^u0-9A-Fa-f][0-9A-Fa-f]{2}|[\s\S][^\\]u[0-9A-Fa-f]{2}|[\s\S][^u0-9A-Fa-f][0-9A-Fa-f]{3}|[^\\]u[0-9A-Fa-f]{3}|[\s\S][0-9A-Fa-f]{4})(?P<body>(?:(?:[A-Za-z0-9+/=]|\\+/){16,}(?:[\x{0}-\x{20}\x{7f}-\x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}-\x{2029}\x{202f}\x{205f}\x{3000}]|\\+[nrtf])+)*(?:[A-Za-z0-9+/=]|\\+/)+(?:[\x{0}-\x{20}\x{7f}-\x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}-\x{2029}\x{202f}\x{205f}\x{3000}]|\\+[nrtf])+(?:=(?:[A-Za-z0-9+/]|\\+/){4}(?:[\x{0}-\x{20}\x{7f}-\x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}-\x{2029}\x{202f}\x{205f}\x{3000}]|\\+[nrtf])+)?)\z') ?? {}
+                      armor_body = string(armor_back.body) ?? ""
                       armor_from = armor_from - length(armor_body)
                       armor_tail = slice(scrub_text, armor_to, armor_to + 4096) ?? ""
                       if armor_to + 4096 < scrub_size && match(armor_tail, r'\A(?:\\+[nr])*\\*\x{FFFD}?\z') {
@@ -1482,6 +1567,10 @@ transforms:
       scrubbed = map_values(., recursive: true) -> |value| {
           text = string(value) ?? ""
           if is_string(value) && contains(text, "=") {
+              # Where the box's marker goes, one character until the field is done (#566), so no
+              # later reading opens or closes a quote on a marker the box wrote and cuts it.
+              own = "\u{FDD0}"
+              if contains(text, own) { own = "'<a value the box redacted>'" }
               # Only a field that holds a `"` has a parity to read: the rest skip the pass.
               parity = text
               if contains(text, "\"") {
@@ -1492,7 +1581,7 @@ transforms:
                       if segment.value == null || includes(["\"'<a redacted value>'\"", "\"'<a value the box redacted>'\""], segment.value) {
                           segment.string
                       } else {
-                          (string(segment.head) ?? "") + "'<a value the box redacted>'"
+                          (string(segment.head) ?? "") + own
                       }
                   }
               }
@@ -1523,7 +1612,12 @@ transforms:
                   taken_farther = 0
                   if assignment.kept == null && taken_checks < 64 {
                       taken_checks = taken_checks + 1
-                      taken_window = slice(parity, taken_from, taken_from + length(taken_value) + 4096) ?? ""
+                      # The window starts past the gap at the first reading's end, however long it
+                      # runs, so a gap longer than the window never hides the value after it (#566).
+                      taken_rest = length(parity)
+                      taken_found = find(parity, r'[^\x{0}-\x{20}\x{7f}-\x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}-\x{2029}\x{202f}\x{205f}\x{3000}]', taken_from + length(taken_value))
+                      if taken_found != null { taken_rest = to_int(taken_found) }
+                      taken_window = slice(parity, taken_from, taken_rest + 4096) ?? ""
                       taken_gap = parse_regex(taken_window, r'(?x)\A(?P<gap>[\x{0}-\x{20}\x{7f}-\x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}-\x{2029}\x{202f}\x{205f}\x{3000}]*(?:(?:\\[^\"\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}]|\x24\x27(?:[^\x27\\\"\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}]|\\[^\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}])*\x27|\x27(?:[^\x27\"\\\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}]|\\[^\x27\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}])*\\?\x27|`(?:[^`\"\\\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}]|\\[^\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}])*`|\x24?\((?:[^()\"\\\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}]|\\[^\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}])*\)|[^\x20\",}\\\x27`\x24\(\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}])*?[A-Z0-9_]*(KEY|TOKEN|SECRET|PASSWORD|PASSPHRASE)(_BASE)?=[\x{0}-\x{20}\x{7f}-\x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}-\x{2029}\x{202f}\x{205f}\x{3000}]+|(?:\\[^\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}]|\x24\x27(?:[^\x27\\\"\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}]|\\[^\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}])*\x27|\x27(?:[^\x27\"\\\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}]|\\[^\x27\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}])*\\?\x27|`(?:[^`\"\\\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}]|\\[^\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}])*`|\x24?\((?:[^()\"\\\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}]|\\[^\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}])*\)|[^\x20\",}\\\x27`\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}])*?[A-Z0-9_]*(KEY|TOKEN|SECRET|PASSWORD|PASSPHRASE)(_BASE)?=)*(?:"(?:[^"\\\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}]|\\[^\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}])*"(?P<quote_end>[\x20\t,}\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}]|\z)|"(?:[^"\\]|\\[\s\S])*\z|(?:(?:(?:(?:\\[^\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}]|\x24\x27(?:[^\x27\\\"\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}]|\\[^\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}])*\x27|\x27(?:[^\x27\"\\\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}]|\\[^\x27\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}])*\\?\x27|`(?:[^`\"\\\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}]|\\[^\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}])*`|\x24?\((?:[^()\"\\\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}]|\\[^\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}])*\)|[^\x20\",}\\\x27`\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}])*?\\?\t)?\t*(?:(?i:bearer)|[A-Za-z0-9._~+/%:=-]*?Bearer)[\x{0}-\x{20}\x{7f}-\x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}-\x{2029}\x{202f}\x{205f}\x{3000}]+)(?:(?:\\[^\"\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}]|\x24\x27(?:[^\x27\\\"\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}]|\\[^\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}])*\x27|\x27(?:[^\x27\"\\\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}]|\\[^\x27\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}])*\\?\x27|`(?:[^`\"\\\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}]|\\[^\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}])*`|\x24?\((?:[^()\"\\\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}]|\\[^\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}])*\)|[^\x20\",}\\\x27`\x24\(\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}])*?[A-Z0-9_]*(KEY|TOKEN|SECRET|PASSWORD|PASSPHRASE)(_BASE)?=[\x{0}-\x{20}\x{7f}-\x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}-\x{2029}\x{202f}\x{205f}\x{3000}]+|(?:\\[^\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}]|\x24\x27(?:[^\x27\\\"\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}]|\\[^\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}])*\x27|\x27(?:[^\x27\"\\\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}]|\\[^\x27\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}])*\\?\x27|`(?:[^`\"\\\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}]|\\[^\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}])*`|\x24?\((?:[^()\"\\\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}]|\\[^\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}])*\)|[^\x20\",}\\\x27`\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}])*?[A-Z0-9_]*(KEY|TOKEN|SECRET|PASSWORD|PASSPHRASE)(_BASE)?=)*)+(?:\\"(?:[^"\\\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}]|\\[^"\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}])*(?:\\")?|\\[^\"\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}]|\x24\x27(?:[^\x27\\\"\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}]|\\[^\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}])*\x27?|\x27(?:[^\x27\"\\\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}]|\\[^\x27\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}])*(?:\\?\x27)?|`(?:[^`\"\\\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}]|\\[^\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}])*`?|\x24\((?:[^()\"\\\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}]|\\[^\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}])*\)?|\((?:[^()\"\\\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}]|\\[^\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}])*\)|[^\x20\",}\\\x27`\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}]|\\)+|(?:\\"(?:[^"\\\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}]|\\[^"\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}])*(?:\\")?|\\[^\"\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}]|\x24\x27(?:[^\x27\\\"\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}]|\\[^\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}])*\x27?|\x27(?:[^\x27\"\\\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}]|\\[^\x27\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}])*(?:\\?\x27)?|`(?:[^`\"\\\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}]|\\[^\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}])*`?|\x24\((?:[^()\"\\\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}]|\\[^\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}])*\)?|\((?:[^()\"\\\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}]|\\[^\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}])*\)|[^\x20\",}\\\x27`\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}]|\\)+))') ?? {}
                       taken_reach = string(taken_gap.gap) ?? ""
                       # A reading that ends at a name's `=` with a gap and a value after it has not
@@ -1537,7 +1631,7 @@ transforms:
                   if assignment.kept != null || taken_farther > length(taken_value) || match(taken_value, r'\A[\x{0}-\x{20}\x{7f}-\x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}-\x{2029}\x{202f}\x{205f}\x{3000}]+\z') {
                       assignment.string
                   } else {
-                      taken_pre + taken_name + "'<a value the box redacted>'" + (string(assignment.quote_end) ?? string(assignment.record_break) ?? "")
+                      taken_pre + taken_name + own + (string(assignment.quote_end) ?? string(assignment.record_break) ?? "")
                   }
               }
               # The gap reading (#561), on what the first left: a value past a gap after a name's
@@ -1551,11 +1645,11 @@ transforms:
                       if segment.value == null || includes(["\"'<a redacted value>'\"", "\"'<a value the box redacted>'\""], segment.word) {
                           segment.string
                       } else {
-                          (string(segment.head) ?? "") + "'<a value the box redacted>'"
+                          (string(segment.head) ?? "") + own
                       }
                   }
               }
-              replace_with(gapped, r'(?x)
+              field_done = replace_with(gapped, r'(?x)
                   (?P<name>[A-Z0-9_]*(KEY|TOKEN|SECRET|PASSWORD|PASSPHRASE)(_BASE)?=)
                   (?:
                       (?P<kept>[\x{0}-\x{20}\x{7f}-\x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}-\x{2029}\x{202f}\x{205f}\x{3000}]*(?:(?:\x27<a\x20redacted\x20value>\x27|\x27<a\x20value\x20the\x20box\x20redacted>\x27)|"(?:\x27<a\x20redacted\x20value>\x27|\x27<a\x20value\x20the\x20box\x20redacted>\x27)"))(?P<kept_end>[\x20\t",}\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}]|\z)
@@ -1575,6 +1669,9 @@ transforms:
                       (string(assignment.name) ?? "") + "'<a value the box redacted>'" + (string(assignment.quote_end) ?? string(assignment.record_break) ?? "")
                   }
               }
+              # Each marker the box wrote, whole or taken whole by a later reading (#566).
+              if own != "'<a value the box redacted>'" { field_done = replace(field_done, own, "'<a value the box redacted>'") }
+              field_done
           } else {
               value
           }

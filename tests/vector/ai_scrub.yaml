@@ -1289,3 +1289,49 @@ tests:
           - type: "vrl"
             source: |
               assert_eq!(.message, "[basecradle-router] -----BEGIN PUBLIC KEY-----\nAQDFab1catedQ7ZkW9xDiffVq3Lm8Rt0\n-----END PUBLIC KEY----- and -----BEGIN CERTIFICATE-----\nAQDFab1catedQ7ZkW9xDiffVq3Lm8Rt0\n-----END CERTIFICATE-----")
+
+  - name: "a private key's armor read back never starts inside a json escape, so its line stays json"
+    inputs:
+      - insert_at: "ai_scrub"
+        type: "vrl"
+        source: |
+          # The definition at harness 0.223.0 (#576): an escaped tab, an escaped e-acute and an escaped
+          # quote before the body are kept whole, never left as a lone backslash before the marker.
+          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "{\"a\":\"x\\tMIIEvQIBADANBgkqhkiG9w0BAQEFAASCfabricatedPrivateKey0001\\n-----END PRIVATE KEY-----\",\"b\":\"caf\\u00e9MIIEvQIBADANBgkqhkiG9w0BAQEFAASCfabricatedPrivateKey0002\\n-----END PRIVATE KEY-----\",\"c\":\"\\\"MIIEvQIBADANBgkqhkiG9w0BAQEFAASCfabricatedPrivateKey0003\\n-----END PRIVATE KEY-----\"}"}
+    outputs:
+      - extract_from: "ai_scrub"
+        conditions:
+          - type: "vrl"
+            source: |
+              assert_eq!(.message, "[basecradle-router] {\"a\":\"x\\t[REDACTED_PRIVATE_KEY]\",\"b\":\"caf\\u00e9[REDACTED_PRIVATE_KEY]\",\"c\":\"\\\"[REDACTED_PRIVATE_KEY]\"}")
+
+  - name: "a private key a php sender wrote goes whole, its escaped slashes and tabs with it"
+    inputs:
+      - insert_at: "ai_scrub"
+        type: "vrl"
+        source: |
+          # PHP's json_encode writes every slash escaped, and a sender may join lines with tabs (#576):
+          # each escaped slash is one body character, each escaped tab a separator, so a key cut
+          # before its END line is read to its last line.
+          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "-----BEGIN PRIVATE KEY-----\\nMIIEvQIBADANBgkqhkiG9w0BAQEF\\/AASCfabricated\\/Key0001\\tAQDFab1catedQ7ZkW9x\\/DiffVq3Lm8Rt0\\n... [truncated]"}
+    outputs:
+      - extract_from: "ai_scrub"
+        conditions:
+          - type: "vrl"
+            source: |
+              assert_eq!(.message, "[basecradle-router] [REDACTED_PRIVATE_KEY]... [truncated]")
+
+  - name: "an x-api-key or api-key value its label opened with a quote or an expansion goes whole"
+    inputs:
+      - insert_at: "ai_scrub"
+        type: "vrl"
+        source: |
+          # basecradle-router#564: a quoted value goes to its close, which stays; a closed expansion
+          # goes whole; a quote that closes a logfmt value never opens one, so the next field stays.
+          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "x-api-key: \"fabricatedXKey0005 fabricatedXKey0006\" n=1 | api_key='fabricatedApiKey0007 fabricatedApiKey0008' n=2 | api_key=\u{24}{DEFAULT fabricatedApiKey0009} n=3 | msg=\"set api_key=\" next=4"}
+    outputs:
+      - extract_from: "ai_scrub"
+        conditions:
+          - type: "vrl"
+            source: |
+              assert_eq!(.message, "[basecradle-router] x-api-key: [REDACTED]\" n=1 | apiKey=[REDACTED]' n=2 | apiKey=[REDACTED] n=3 | msg=\"set api_key=\" next=4")
