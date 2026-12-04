@@ -1059,12 +1059,26 @@ def test_a_gap_readings_span_is_read_back_into_the_text() -> None:
         ([(0, 7)], [(0, 9)]),
         ([(7, 8)], [(9, 10)]),
         ([(0, 1), (3, 4), (7, 9)], [(0, 1), (5, 6), (9, 11)]),
+        # Ending right before a mark leaves it; starting at one takes it from its start.
+        ([(0, 2)], [(0, 2)]),
+        ([(6, 7)], [(8, 9)]),
     ]:
         assert list(logfmt._back(spans, first, 1)) == back, spans
     # A span that starts or ends inside a mark takes the mark's whole span.
     assert list(logfmt._back([(3, 6)], first, 3)) == [(2, 6)]
     assert list(logfmt._back([(6, 9)], first, 3)) == [(6, 9)]
     assert list(logfmt._back([(5, 12)], first, 3)) == [(5, 10)]
+
+
+#: A text where the pass without the piece reads otherwise only if its gap reading, too, is made
+#: without the piece (found by the mutation run): each pass is whole, both its readings one way.
+_WHOLE_PASS = (
+    'B_TOKEN= Bearer\n\\A_TOKEN= \\"a b\\"\\\\"B_TOKEN="B_TOKEN= "B_TOKEN=\n\\"x,B_TOKEN= ;'
+)
+
+
+def test_each_pass_makes_both_its_readings_one_way() -> None:
+    assert redact_credentials(_WHOLE_PASS) == "B_TOKEN='<a redacted value>'"
 
 
 def test_spans_that_overlap_or_touch_are_one() -> None:

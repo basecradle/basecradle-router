@@ -665,6 +665,62 @@ def test_the_fallback_reads_a_json_escaped_value_as_the_translator_does(seed: in
     assert out == [line for reply in replies for line in fallback_quoted(reply)]
 
 
+def _jq_spans(program: str, *args: object) -> object:
+    jq = shutil.which("jq")
+    assert jq
+    named = [x for i, arg in enumerate(args) for x in ("--argjson", f"a{i}", json.dumps(arg))]
+    out = subprocess.run(
+        [jq, "-n", "-c", *named, program], capture_output=True, text=True, check=True
+    ).stdout
+    return json.loads(out)
+
+
+@needs_jq
+def test_the_fallback_reads_a_gap_readings_span_back_as_the_translator_does() -> None:
+    # The cases `logfmt._back`'s own test holds, read by the fallback's `back`.
+    import fallback_rule
+    from basecradle_router import logfmt
+
+    first = [[2, 5], [8, 9]]
+    for own in (1, 3):
+        for spans in (
+            [[2, 3]], [[3, 5]], [[0, 7]], [[7, 8]], [[0, 1], [3, 4], [7, 9]], [[0, 2]],
+            [[6, 7]], [[3, 6]], [[6, 9]], [[5, 12]],
+        ):  # fmt: skip
+            want = [list(span) for span in logfmt._back(map(tuple, spans), first, own)]
+            got = _jq_spans(f"{fallback_rule.BACK} $a0 | back($a1; $a2)", spans, first, own)
+            assert got == want, (own, spans)
+
+
+@needs_jq
+def test_the_fallback_unites_spans_as_the_translator_does() -> None:
+    import fallback_rule
+    from basecradle_router import logfmt
+
+    spans = [[9, 10], [0, 2], [3, 4], [1, 3], [6, 8], [7, 7]]
+    want = [list(span) for span in logfmt._union(sorted(map(tuple, spans)))]
+    assert (
+        _jq_spans(f"{fallback_rule.UNION} $a0 | union", spans) == want == [[0, 4], [6, 8], [9, 10]]
+    )
+
+
+@needs_jq
+def test_the_fallback_makes_each_pass_whole() -> None:
+    import fallback_rule
+    from test_credential_redaction import _WHOLE_PASS
+
+    jq = shutil.which("jq")
+    assert jq
+    out = subprocess.run(
+        [jq, "-R", "-r", fallback_rule.PROGRAM_JQ],
+        input=json.dumps({"type": "result", "result": _WHOLE_PASS}) + "\n",
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.split("\n")[:-1]
+    assert out == fallback_quoted(_WHOLE_PASS) == ["> B_TOKEN='<a redacted value>'"]
+
+
 #: What stands before and after the shape of a value a piece lengthens over a later name (#578).
 _LATER_NAME_GLUE = ["", "x", "abc", " ", ",", "next=1 ", "Bearer ", "\t", "'q'"]
 
