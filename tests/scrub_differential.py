@@ -1231,7 +1231,7 @@ STATED: list[Row] = [
         " substitution one level deep, in both its readings; the harness's shell word crosses the"
         " quote and nests, so its token runs on where the box's ends.",
         "deploy/README.md “no piece but a double-quoted one crosses one”",
-        "Bearer $(Bearer q$(Fab1catedQ7ZkW9xDiffVq3Lm8Rt))",
+        'Bearer $("\t)"a Fab1catedQ7ZkW9xDiffVq3Lm8Rt b".;)',
     ),
     Row(
         "box",
@@ -1240,7 +1240,7 @@ STATED: list[Row] = [
         "A scheme word the harness reads inside the token's own piece lies past a bare `\"`, where"
         " the box's piece stops, so the box reads it as a scheme word and ends the token there.",
         "deploy/README.md “no piece but a double-quoted one crosses one”",
-        'Bearer `\\"a b\\"bearer  q(eyJFab1catedQ7ZkW9xDiffVq3Lm8Rt`',
+        'Bearer \'q KBearer K"a Fab1catedQ7ZkW9xDiffVq3Lm8Rt b""}',
     ),
     Row(
         "box",
