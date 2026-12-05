@@ -7,7 +7,9 @@ name: Dependency Security Scan
 # main every day and files what it finds as one [SECURITY] issue. An advisory rated High or
 # Critical carries needs-human, which pages @origin through the needs-human alert stub (his
 # ruling, 2026-11-05, basecradle#750); anything lower carries needs-capital. No model is
-# called.
+# called. The same run reads the differential's pinned harness (tests/scrub_differential.py's
+# HARNESS_VERSION) against PyPI's newest release, and a pin behind it is a Low finding on the
+# same issue (#578): it sat two releases behind with nothing to say so.
 #
 # The decisions live in .github/scripts/dependency_security_scan.py, with tests
 # (tests/test_dependency_security_scan.py). This file only runs it and applies its plan. The

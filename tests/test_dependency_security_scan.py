@@ -849,6 +849,7 @@ def test_main_writes_the_verdict_and_the_plans_the_workflow_applies(
 ) -> None:
     advisory = pypi("certifi", "GHSA-1111-2222-3333", "critical")
     monkeypatch.setitem(scan_module.SCANNERS, "pypi", lambda root: [advisory])
+    monkeypatch.setitem(scan_module.SCANNERS, "harness-pin", lambda root: [])
     open_issues = tmp_path / "open.json"
     open_issues.write_text("[]")
     plan_file = tmp_path / "plan.json"
@@ -870,6 +871,7 @@ def test_main_files_a_scanner_that_crashed_never_loses_it_in_a_red_run(
         raise FileNotFoundError("osv-scanner")
 
     monkeypatch.setitem(scan_module.SCANNERS, "pypi", crash)
+    monkeypatch.setitem(scan_module.SCANNERS, "harness-pin", lambda root: [])
     open_issues = tmp_path / "open.json"
     open_issues.write_text("[]")
     plan_file = tmp_path / "plan.json"
@@ -880,6 +882,183 @@ def test_main_files_a_scanner_that_crashed_never_loses_it_in_a_red_run(
     assert written["verdict"] == "error"
     assert [p["title"] for p in written["plans"]] == [ERROR_TITLE]
     assert "FileNotFoundError: osv-scanner" in written["plans"][0]["body"]
+
+
+# --- the differential's pinned harness (#578) ------------------------------------------
+
+
+def _index(*versions: str, yanked: tuple[str, ...] = (), bare: tuple[str, ...] = ()) -> dict:
+    """PyPI's Index API JSON for the harness: a wheel and an sdist for each version, every file of
+    a `yanked` version yanked, and a `bare` version listed with no file."""
+    files = [
+        {"filename": name, "yanked": "broken" if version in yanked else False}
+        for version in versions
+        if version not in bare
+        for name in (
+            f"basecradle_harness-{version}-py3-none-any.whl",
+            f"basecradle_harness-{version}.tar.gz",
+        )
+    ]
+    return {"meta": {"api-version": "1.4"}, "versions": list(versions), "files": files}
+
+
+def test_a_pin_behind_the_newest_release_is_a_finding_routed_as_an_advisory() -> None:
+    finding = scan_module.stale_pin("0.225.0", _index("0.224.0", "0.225.0", "0.226.0"))
+
+    assert finding is not None
+    assert (finding.ecosystem, finding.package, finding.affected, finding.id) == (
+        "harness-pin",
+        "basecradle-harness",
+        "0.225.0",
+        "pin-0.225.0",
+    )
+    assert "PyPI's newest release is 0.226.0" in finding.title
+    assert finding.url == "https://pypi.org/project/basecradle-harness/0.226.0/"
+    # Low: the capital's inbox, never a page; and written as what it is, never as an advisory.
+    plan = sole(scan_of(finding).plans([]))
+    assert plan.labels == ["needs-capital"]
+    assert "Pinned harness" in plan.body
+    assert "The differential's pinned harness is behind PyPI's newest release." in plan.body
+    assert "**Class:** a pinned harness behind its newest release." in plan.body
+    assert "HARNESS_WHEEL_SHA256" in plan.body and ".github/workflows/ci.yml" in plan.body
+    assert "uv lock --upgrade-package" not in plan.body
+    assert "`@" not in _without_code_spans(plan.body)
+
+
+def test_a_pin_beside_an_advisory_is_named_beside_it() -> None:
+    finding = scan_module.stale_pin("0.225.0", _index("0.226.0"))
+    plan = sole(scan_of(finding, pypi("certifi", "GHSA-1111-2222-3333", "high")).plans([]))
+
+    assert "found **1 advisory** against what `main` resolves: 1 High." in plan.body
+    assert "pinned harness is behind PyPI's newest release." in plan.body
+    assert "a dependency advisory; a pinned harness behind its newest release" in plan.body
+    assert "uv lock --upgrade-package" in plan.body and "HARNESS_WHEEL_SHA256" in plan.body
+
+
+def test_a_newer_release_while_the_pin_stays_behind_is_the_same_finding() -> None:
+    first = sole(scan_of(scan_module.stale_pin("0.225.0", _index("0.226.0"))).plans([]))
+
+    later = scan_module.stale_pin("0.225.0", _index("0.226.0", "0.227.0"))
+
+    assert scan_of(later).plans([open_issue(first)]) == []
+
+
+def test_a_pin_at_the_newest_release_is_no_finding() -> None:
+    assert scan_module.stale_pin("0.225.0", _index("0.224.9", "0.225.0")) is None
+
+
+def test_versions_compare_as_numbers_never_as_text() -> None:
+    finding = scan_module.stale_pin("0.99.0", _index("0.99.0", "0.100.0"))
+    assert finding is not None and "is 0.100.0" in finding.title
+    assert scan_module.stale_pin("0.100.0", _index("0.99.0", "0.100.0")) is None
+
+
+def test_a_version_differing_only_by_trailing_zeros_is_the_same_release() -> None:
+    assert scan_module.stale_pin("0.225", _index("0.225.0")) is None
+    assert scan_module.stale_pin("0.225.0", _index("0.225")) is None
+
+
+def test_a_pre_release_a_yanked_release_or_one_with_no_files_is_never_the_newest() -> None:
+    index = _index(
+        "0.225.0",
+        "0.226.0rc1",
+        "0.226.0.dev1",
+        "0.227.0",
+        "0.228.0",
+        yanked=("0.227.0",),
+        bare=("0.228.0",),
+    )
+
+    assert scan_module.stale_pin("0.225.0", index) is None
+
+
+def test_a_pin_or_an_answer_that_cannot_be_read_reaches_no_verdict() -> None:
+    with pytest.raises(ScanError):
+        scan_module.stale_pin("0.225.0rc1", _index("0.225.0"))
+    with pytest.raises(ScanError):
+        scan_module.stale_pin("0.225.0", None)
+    with pytest.raises(ScanError):
+        # An index older than PEP 700 lists no versions.
+        scan_module.stale_pin("0.225.0", {"files": _index("0.226.0")["files"]})
+    with pytest.raises(ScanError):
+        scan_module.stale_pin("0.225.0", _index("0.226.0rc1"))
+
+
+def test_the_index_is_asked_again_after_a_failure_and_the_last_failure_is_raised() -> None:
+    answers: list[Any] = [OSError("503"), ValueError("not JSON"), _index("0.225.0")]
+    waits: list[float] = []
+
+    def fetch() -> Any:
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    assert scan_module.harness_index(fetch, waits.append) == _index("0.225.0")
+    assert waits == [10, 20]
+
+    answers[:] = [OSError("one"), OSError("two"), OSError("three")]
+    with pytest.raises(OSError, match="three"):
+        scan_module.harness_index(fetch, waits.append)
+
+
+def test_the_check_reads_pypis_index_api_never_the_deprecated_releases_key() -> None:
+    assert scan_module.HARNESS_INDEX == "https://pypi.org/simple/basecradle-harness/"
+    assert scan_module.HARNESS_INDEX_TYPE == "application/vnd.pypi.simple.v1+json"
+
+
+def test_the_pin_is_read_from_the_differential_once(tmp_path: Any) -> None:
+    (tmp_path / "tests").mkdir()
+    pinned = tmp_path / scan_module.HARNESS_PIN_FILE
+    pinned.write_text('x = 1\nHARNESS_VERSION = "0.225.0"\n')
+
+    found = scan_module.scan_harness_pin(tmp_path, lambda: _index("0.226.0"))
+    assert [a.key for a in found] == ["harness-pin:basecradle-harness:pin-0.225.0"]
+    assert scan_module.scan_harness_pin(tmp_path, lambda: _index("0.225.0")) == []
+
+    pinned.write_text('HARNESS_VERSION = "0.225.0"\nHARNESS_VERSION = "0.224.0"\n')
+    with pytest.raises(ScanError):
+        scan_module.scan_harness_pin(tmp_path, lambda: _index("0.226.0"))
+
+
+def test_the_pin_the_check_reads_is_the_one_the_differential_and_ci_run() -> None:
+    sys.path.insert(0, str(REPO / "tests"))
+    try:
+        import scrub_differential
+    finally:
+        sys.path.remove(str(REPO / "tests"))
+
+    text = (REPO / scan_module.HARNESS_PIN_FILE).read_text()
+    assert scan_module.HARNESS_PIN.findall(text) == [scrub_differential.HARNESS_VERSION]
+    ci = (REPO / ".github" / "workflows" / "ci.yml").read_text()
+    assert f'HARNESS_VERSION: "{scrub_differential.HARNESS_VERSION}"' in ci
+
+
+def test_main_files_a_stale_pin_and_a_failed_pin_check_as_the_scan_does(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    open_issues = tmp_path / "open.json"
+    open_issues.write_text("[]")
+    plan_file = tmp_path / "plan.json"
+    behind = scan_module.stale_pin("0.225.0", _index("0.226.0"))
+    monkeypatch.setitem(scan_module.SCANNERS, "pypi", lambda root: [])
+    monkeypatch.setitem(scan_module.SCANNERS, "harness-pin", lambda root: [behind])
+
+    scan_module.main(["--open-issues", str(open_issues), "--plan", str(plan_file)])
+
+    written = json.loads(plan_file.read_text())
+    assert written["verdict"] == "advisories"
+    assert [(p["action"], p["labels"]) for p in written["plans"]] == [("create", ["needs-capital"])]
+
+    def unreachable(root: Any) -> list[Advisory]:
+        raise OSError("pypi.org unreachable")
+
+    monkeypatch.setitem(scan_module.SCANNERS, "harness-pin", unreachable)
+    scan_module.main(["--open-issues", str(open_issues), "--plan", str(plan_file)])
+
+    written = json.loads(plan_file.read_text())
+    assert written["verdict"] == "error"
+    assert "Pinned harness scan" in written["plans"][0]["body"]
 
 
 # --- where it runs ----------------------------------------------------------------------

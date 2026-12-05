@@ -78,6 +78,18 @@ def test_more_spans_than_the_most_ships_the_failure_marker(vector: str, tmp_path
     assert _shipped(vector, program, f"A_TOKEN={SECRET}", tmp_path).endswith("redacted>'")
 
 
+def test_a_start_both_passes_record_counts_once(vector: str, tmp_path: Path) -> None:
+    # The readings the second pass adds record most of their spans where a rule's own reading has
+    # one (#578): counted in each map, two assignments would be four spans, and a line of 513 would
+    # fail whole under the shipped limit.
+    program = _program(**{"scrub_most = 1024\n": "scrub_most = 2\n"})
+    two = f"A_TOKEN={SECRET} B_TOKEN={SECRET}"
+    assert _shipped(vector, program, two, tmp_path) == (
+        "[x] A_TOKEN='<a value the box redacted>' B_TOKEN='<a value the box redacted>'"
+    )
+    assert _shipped(vector, program, f"{two} C_TOKEN={SECRET}", tmp_path) == FAILED
+
+
 def test_an_offset_that_does_not_fit_ships_the_failure_marker(vector: str, tmp_path: Path) -> None:
     # A span ending past the text, as a wrong offset would record one: the rebuild refuses it, and
     # the message as it came never ships.

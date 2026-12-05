@@ -122,6 +122,60 @@ RUN_WIDE_GAP = _widened(
     )
 )
 
+#: The credential rule as the harness reads it past a gap (basecradle-router#578, harness 0.225.0,
+#: its `_value_end` with `gaps`), a reading the second pass adds (`_SECOND`): past the gap after
+#: a name's `=` and after a scheme word, and after an inner name's `=` with or without a gap, a
+#: value opens at a run of `,` and `}` as well (`DB_PASSWORD=<TAB>}…`, `A_TOKEN=Bearer ,eyJ…`,
+#: `x=,<TAB>A_TOKEN=,eyJ…`), read on as the wide run reads it. Unguarded, where the wide run is
+#: guarded: a `,` or a `}` the box ends a value at still ends it once the value has begun, and a
+#: run of them before a `"` or before nothing opens nothing, so a JSON line's structure after a gap
+#: (`"A_TOKEN= "}`, `A_TOKEN= },"b":1`) is never taken.
+_OPENING = "[,}]*"
+_INNER_PAST = credential_rule.INNER_NAMES_GAP.replace(
+    f"{credential_rule.NAME}={credential_rule.GAP}+",
+    f"{credential_rule.NAME}={credential_rule.GAP}+{_OPENING}",
+).replace(f"{credential_rule.NAME}=)*", f"{credential_rule.NAME}={_OPENING})*")
+assert _INNER_PAST.count(_OPENING) == 2, _INNER_PAST[-80:]
+RUN_PAST_GAPS = _widened(
+    credential_rule.run(
+        f"{credential_rule.GAP}*(?:{credential_rule.KEPT})",
+        f"{credential_rule.GAP}*{_OPENING}",
+        _INNER_PAST,
+        f"(?:{credential_rule.REACHED_SCHEMES_GAP}{_OPENING}{_INNER_PAST})",
+    )
+)
+
+#: A credential's quoted value read across lines (basecradle-router#578; the harness's
+#: `_quoted_spans`, basecradle-harness#1039), a reading the second pass adds: where a value's first
+#: word, past its gap, is pieces that close and then one `'` or `"` still open at a record break,
+#: the value goes on to that quote's close within `QUOTED_VALUE_LINES` record breaks (a CR LF one),
+#: and on to the end of the word the close is part of. A close a letter, a digit or an underscore
+#: follows stands inside a word (``That's``) and closes nothing, so no value is read there. A
+#: quote that never closes in the cap opens nothing: the value is the other readings'.
+QUOTED_VALUE_LINES = 100
+_BREAK = rf"(?:\r\n|[{BRK}])"
+_ACROSS = f"{{0,{QUOTED_VALUE_LINES - 2}}}"
+_SINGLE_ACROSS = rf"\x27[^\x27{BRK}]*{_BREAK}(?:[^\x27{BRK}]*{_BREAK}){_ACROSS}[^\x27{BRK}]*\x27"
+_DOUBLE_TO_A_BREAK = rf'(?:[^"\\{BRK}]|\\[^{BRK}])*\\?{_BREAK}'
+_DOUBLE_ACROSS = (
+    f'"{_DOUBLE_TO_A_BREAK}(?:{_DOUBLE_TO_A_BREAK}){_ACROSS}' + rf'(?:[^"\\{BRK}]|\\[^{BRK}])*"'
+)
+_OPEN_BARE = credential_rule.OPEN_PIECES[-2]
+assert _OPEN_BARE.startswith(r"[^\x20"), _OPEN_BARE
+_NOT_IN_A_WORD = "|".join(
+    [
+        *credential_rule.OPEN_PIECES[:-2],
+        r"[^\pL\pN_" + _OPEN_BARE[2:],
+        credential_rule.OPEN_PIECES[-1],
+    ]
+)
+QUOTED_ACROSS_LINES = (
+    f"(?P<name>{credential_rule.NAME}=)"
+    f"(?P<value>{credential_rule.GAP}*{credential_rule.CLOSED_PIECE}*?"
+    f"(?:{_SINGLE_ACROSS}|{_DOUBLE_ACROSS})(?:(?:{_NOT_IN_A_WORD}){credential_rule.OPEN_PIECE}*)?)"
+    rf'(?P<quote_end>[\x20",}}{BRK}]|\z)'
+)
+
 #: The value as the run reads it, and as the wide run reads it, for the reading a marker gets
 #: again (`_reread`).
 VALUE_NARROW = (
@@ -228,7 +282,8 @@ X_API_KEY_GAP = x_api_key(GAP)
 #: at a word's end: a blank, a `,`, a `}`, a `)`, a `]`, a `;`, a record break or the text's end
 #: after it, and after any close but a raw `"`'s also a `"` or a backslash, the end of a JSON string
 #: the value stands in (`{"m":"api_key='K9a K9b'"}`). So a quote that ends a logfmt value
-#: (`msg="set api_key=" next=1`, raw or escaped) never opens one that takes the next field. A raw
+#: (`msg="set api_key=" next=1`, raw or escaped) never opens a quoted value here; past it the wide
+#: reading takes the value as harness 0.225.0 does (`API_KEY_WIDE`, basecradle-router#578). A raw
 #: `"` reads JSON's escapes; a `'` and an escaped quote never cross a bare `"`, the line's own. An
 #: escaped quote closes only at its own depth: a quote escaped by exactly the opener's run of
 #: backslashes, `2**d - 1` at depth `d` as the member rule counts them, while a deeper one is the
@@ -331,6 +386,50 @@ QUERY = (
     f"(?:{KEPT}|{GLUED_MARKER}|{API_VALUE})"
 )
 
+
+# The three literal rules as the harness reads them (basecradle-router#578, harness 0.225.0): a
+# reading beside each rule's own, which the second pass adds (`_SECOND`). A gap stands after the
+# label and after the quote its value may open with (`_X_API_OPENER`, `_API_KEY_OPENER`, a query's
+# `{GAP}*`); a value whose run ends in a scheme word, glued to anything, goes on past the gap
+# after it to the run that follows, again while it does (`_past_scheme_gaps`); and a value reads
+# on through a label of its own rule it holds, past that label's gap (`_literal_spans`). The
+# value's last run is the box's own, so what stops a value on the box (a query's `"`) stops it
+# here.
+def past_schemes(run: str) -> str:
+    """A run of the rule's value that ends in a scheme word, and the gap after it: the harness's run
+    for the rule (`_X_API_RUN`, `_API_KEY_RUN`), whose backslash before the scheme word the box's
+    own value run reads only with the character after it. A query's is the `api_key=` one: the
+    box's query value stops at a `"` (a row of the differential's)."""
+    return f"(?:{run}*?(?i:bearer){GAP}+)"
+
+
+#: The harness's `api_key=` run, for the scheme words a value reads past (`past_schemes`).
+API_SCHEME_RUN = r"""[^&\s"]"""
+
+
+def x_label_wide() -> str:
+    return rf"""{x_name(GAP)}{GAP}*(?:b?\\*["\x27]{GAP}*)?"""
+
+
+X_API_KEY_WIDE = (
+    f"{x_label_wide()}(?:{past_schemes(X_RUN)}*{X_RUN}*?{x_label_wide()})*"
+    f"{past_schemes(X_RUN)}*{X_RUN}+"
+)
+_API_OPENER_WIDE = f'(?:\\\\*"{GAP}*)?'
+API_KEY_WIDE = (
+    f"(?i)(?P<label>{API_LABEL}){GAP}*"
+    f"(?:{KEPT}|(?:(?-i:{MARKERS})?{_API_OPENER_WIDE}{past_schemes(API_SCHEME_RUN)}*{API_RUN}*?"
+    f"\\\\*{API_LABEL}{GAP}*)*"
+    f"(?:{GLUED_MARKER}|{_API_OPENER_WIDE}{past_schemes(API_SCHEME_RUN)}*{API_RUN}+))"
+)
+_QUERY_NAMES = "(?:api[-_]?key|access[-_]?token|token|key)="
+QUERY_WIDE = (
+    f"(?i)(?P<label>[?&]{_QUERY_NAMES}){GAP}*"
+    f'(?:{KEPT}|{GLUED_MARKER}|(?:(?:\\\\*")?{past_schemes(API_SCHEME_RUN)}*{API_SCHEME_RUN}*?'
+    f"\\?{_QUERY_NAMES}{GAP}*)*"
+    f'(?:\\\\*")?{past_schemes(API_SCHEME_RUN)}*{API_RUN}+)'
+)
+
 #: A credential-named JSON member (decided by `@origin` on basecradle-router#516, 2026-11-19): a
 #: string value of a member named exactly one of these words, in any case, with `-` or `_` or
 #: nothing between its words, never a bare `key` or `token`. The name stays, and the value is the
@@ -405,6 +504,38 @@ def bearer(blank: str) -> str:
 
 BEARER = bearer(bearer_rule.BLANK)
 BEARER_GAP = bearer(GAP)
+
+#: The bearer header with a JSON-escaped piece (basecradle-router#578; harness 0.225.0, whose
+#: token word reads one, basecradle-harness#1058), a reading the second pass adds: inside a token
+#: word a quote or a substitution opens, a `\"…\"` escaped at any depth goes to its escaped close,
+#: blanks included, never past a bare `"`, the line's own. An escaped quote inside it before
+#: anything but a word's end (`logfmt._ESCAPED_CLOSE_ENDS`) closes nothing and is the piece's, and
+#: the piece holds nothing a shell word opens on (`_ESCAPED_SHUT`), as the harness reads one. A
+#: piece is read only where it closes, so an escaped quote that never closes opens nothing, and a
+#: closing one never opens a piece of its own. A token that opens with an escaped quote is still
+#: its word to the next blank, as both readings above read one.
+_SHUT = r"""[^"\x27`(\\\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}]"""
+_NO_CLOSE = r"""[^\x20\t,})\];"\\\x27`(\n\r\x00\x0b\x0c\x1c\x1d\x1e\x85\x{2028}\x{2029}]"""
+ESCAPED_QUOTED = rf"""\\+"(?:{_SHUT}|\\+{_SHUT}|\\+"{_NO_CLOSE})*\\+""" '"'
+_ESCAPED_OPENER = r"""\\+["\x27]|"""
+assert CLOSED_OPENERS.startswith(_ESCAPED_OPENER), CLOSED_OPENERS[:20]
+_OPENERS = CLOSED_OPENERS.removeprefix(_ESCAPED_OPENER)
+for _close in ("\\x27", "`", ")", "}"):
+    _narrow = f'|\\\\+[^{_close}\\\\"\\n]'
+    assert _narrow in _OPENERS, _narrow
+    _OPENERS = _OPENERS.replace(_narrow, f"|\\\\+[^{_close}\\\\\\n]")
+_PIECE_ESCAPED = f"(?:{ESCAPED_QUOTED}|{WORD_PIECE[3:]}"
+
+
+def bearer_escaped(blank: str) -> str:
+    scheme = bearer_rule.scheme(blank)
+    return (
+        f"{scheme}(?:(?:{bearer_rule.ESCAPED_PIECE}\\S*?|(?:{_OPENERS}){_PIECE_ESCAPED}*?"
+        f"|{WORD_PIECE}*?){scheme})*(?:{_OPENERS}){_PIECE_ESCAPED}*{OPEN_TAIL}?"
+    )
+
+
+BEARER_ESCAPED = bearer_escaped(GAP)
 
 
 #: The bearer header as the box read it before (`tests/bearer_rule.py`), a second reading of the
@@ -515,25 +646,30 @@ WINDOW = 4096
 _I = "      "  # the transform's own indent in the host file
 
 
-def _add(indent: str, start: str, end: str, kind: str) -> str:
-    """The statements that record one span, at `indent`: a start keeps its first rule and its
-    longest end, and past `scrub_most` spans nothing more is recorded and the pass has failed. A
-    start already recorded is never refused: two readings of one rule (#561) record one span
-    there, which counts once."""
+def _add(indent: str, start: str, end: str, kind: str, into: str = "scrub_spans") -> str:
+    """The statements that record one span in the map `into`, at `indent`: a start keeps its first
+    rule and its longest end, and past `scrub_most` starts nothing more is recorded and the pass has
+    failed. A start already recorded is never refused: two readings of one rule (#561) record one
+    span there, which counts once. The rules' own readings record into `scrub_spans`; the readings
+    the second pass adds (`_SECOND`), into `scrub_added`. A start counts once across both maps
+    (#578's review): an added reading records most of its spans where a rule's own reading already
+    has one, and counted twice, a line of 513 assignments would have failed whole."""
+    other = "scrub_added" if into == "scrub_spans" else "scrub_spans"
     lines = [
         f'span_key = slice("000000000" + to_string({start}), -9) ?? ""',
         "span_had = -1",
-        "span_prior = get(scrub_spans, [span_key, 0]) ?? null",
+        f"span_prior = get({into}, [span_key, 0]) ?? null",
         "if span_prior != null { span_had = to_int(span_prior) ?? -1 }",
-        "if span_had < 0 && scrub_count >= scrub_most {",
+        f"span_counted = span_had >= 0 || (get({other}, [span_key, 0]) ?? null) != null",
+        "if !span_counted && scrub_count >= scrub_most {",
         "    scrub_failed = true",
         f"}} else if span_had < 0 || {end} > span_had {{",
         f'    span_kind = "{kind}"',
-        "    if span_had >= 0 { span_kind = string(get(scrub_spans, [span_key, 1]) ?? "
+        f"    if span_had >= 0 {{ span_kind = string(get({into}, [span_key, 1]) ?? "
         f'"{kind}") ?? "{kind}" }}',
-        f"    span_new, span_err = set(scrub_spans, [span_key], [{end}, span_kind])",
-        "    if span_err == null { scrub_spans = span_new } else { scrub_failed = true }",
-        "    if span_had < 0 { scrub_count = scrub_count + 1 }",
+        f"    span_new, span_err = set({into}, [span_key], [{end}, span_kind])",
+        f"    if span_err == null {{ {into} = span_new }} else {{ scrub_failed = true }}",
+        "    if !span_counted { scrub_count = scrub_count + 1 }",
         "}",
     ]
     return "".join(f"{indent}{line}\n" for line in lines)
@@ -858,6 +994,101 @@ _FLUSH = f"""\
 {_I}    }}
 """
 
+
+def _merge(spans: str, flush: str, *, second: bool) -> str:
+    """The statements that merge the spans of the map `spans`, in order of their starts, where they
+    overlap or touch, each merged span handed to `flush` (statements at the loop's indent) as
+    `scrub_open` to `scrub_open_end`, its kind the first rule's. A credential span reads on at its
+    own end, and a merged span that holds one reads on at its end (`_EXTEND`). In the first pass
+    each span is `[end, kind]`. In the second (`second`) each is `[end, kind, holds a credential
+    value, new]`, and only a span the second pass added or grew reads on: a region the first pass
+    wrote that no added span meets is written exactly as the first pass wrote it."""
+    own = '(string(get(span, [1]) ?? "") ?? "") == "c"'
+    holds = 'span_kind_here == "c"'
+    extend = _EXTEND
+    if second:
+        own += " && (get(span, [3]) ?? false) == true"
+        holds = f"({holds} || (get(span, [2]) ?? false) == true)"
+        extend = extend.replace("scrub_open_holds_c {", "scrub_open_holds_c && scrub_open_new {")
+    inner = _I + "        "
+    lines = [
+        f"{_I}scrub_open = -1",
+        f"{_I}scrub_open_end = -1",
+        f'{_I}scrub_open_kind = ""',
+        f"{_I}scrub_open_holds_c = false",
+        f"{_I}scrub_open_new = false",
+        f"{_I}for_each({spans}) -> |span_key, span| {{",
+        f"{_I}    span_from = parse_int(span_key, base: 10) ?? -1",
+        f"{_I}    span_to = to_int(get(span, [0]) ?? -1) ?? -1",
+        f"{_I}    if span_from < 0 || span_to < span_from {{ scrub_failed = true }}",
+        f"{_I}    if {own} {{",
+        _reread(inner, "span_to", "span_to").rstrip("\n"),
+        f"{_I}    }}",
+        f"{_I}    if scrub_open >= 0 && span_from > scrub_open_end {{",
+        (extend.replace(_I + "    ", inner) * 2).rstrip("\n"),
+        f"{_I}    }}",
+        f'{_I}    span_kind_here = string(get(span, [1]) ?? "") ?? ""',
+        f"{_I}    span_new_here = (get(span, [3]) ?? false) == true",
+        f"{_I}    if scrub_open >= 0 && span_from <= scrub_open_end {{",
+        f"{_I}        if span_to > scrub_open_end {{ scrub_open_end = span_to }}",
+        f"{_I}        if {holds} {{ scrub_open_holds_c = true }}",
+        f"{_I}        if span_new_here {{ scrub_open_new = true }}",
+        f"{_I}    }} else {{",
+        flush.replace(_I + "    ", inner).rstrip("\n"),
+        f"{_I}        scrub_open = span_from",
+        f"{_I}        scrub_open_end = span_to",
+        f"{_I}        scrub_open_kind = span_kind_here",
+        f"{_I}        scrub_open_holds_c = {holds}",
+        f"{_I}        scrub_open_new = span_new_here",
+        f"{_I}    }}",
+        f"{_I}}}",
+    ]
+    return "\n".join(lines) + "\n" + extend * 2 + flush
+
+
+#: The first pass's merged span, kept as a region for the second pass: where it ends, the kind of
+#: the rule whose span starts it, whether it holds a credential value, and that it is no new span.
+_RECORD = f"""\
+{_I}    if scrub_open >= 0 {{
+{_I}        region_key = slice("000000000" + to_string(scrub_open), -9) ?? ""
+{_I}        region = [scrub_open_end, scrub_open_kind, scrub_open_holds_c, false]
+{_I}        region_new, region_err = set(scrub_regions, [region_key], region)
+{_I}        if region_err == null {{ scrub_regions = region_new }} else {{ scrub_failed = true }}
+{_I}    }}
+"""
+
+#: THE FIRST PASS: the rules' own readings (`scrub_spans`), merged and read on as they always were,
+#: each merged span kept as a region (`scrub_regions`).
+_FIRST = _merge("scrub_spans", _RECORD, second=False)
+
+#: THE SECOND PASS (basecradle-router#578, as the harness's `_with_spans` adds its readings): the
+#: readings added beside the rules' own (`scrub_added`) are merged with the first pass's regions,
+#: never fed into its merge, because reading on is not monotone in a span's end: an added span that
+#: moved a merged span's end could move it off the place its reading on took a value from, and the
+#: box would take less than its rules took. Each region is held whole (an added span at its start
+#: only lengthens it, its kind kept), so the box never takes less than its rules' own readings, and
+#: a region no added span meets is written exactly as the first pass wrote it.
+_SECOND = f"""\
+{_I}scrub_parts = []
+{_I}scrub_done = 0
+{_I}scrub_merge = scrub_regions
+{_I}for_each(scrub_added) -> |span_key, span| {{
+{_I}    added_to = to_int(get(span, [0]) ?? -1) ?? -1
+{_I}    added_kind = string(get(span, [1]) ?? "") ?? ""
+{_I}    added_prior = get(scrub_merge, [span_key, 0]) ?? null
+{_I}    if added_prior == null {{
+{_I}        added_new, added_err = set(scrub_merge, [span_key], [added_to, added_kind, false, true])
+{_I}        if added_err == null {{ scrub_merge = added_new }} else {{ scrub_failed = true }}
+{_I}    }} else if added_to > (to_int(added_prior) ?? -1) {{
+{_I}        added_new, added_err = set(scrub_merge, [span_key, 0], added_to)
+{_I}        if added_err == null {{ scrub_merge = added_new }} else {{ scrub_failed = true }}
+{_I}        added_new, added_err = set(scrub_merge, [span_key, 3], true)
+{_I}        if added_err == null {{ scrub_merge = added_new }} else {{ scrub_failed = true }}
+{_I}    }}
+{_I}}}
+""" + _merge("scrub_merge", _FLUSH, second=True)
+
+
 START = "      # THE FLEET'S SCRUB, PASS 1 (basecradle-router#516). One block, the same bytes"
 END = "      # END OF THE FLEET'S SCRUB, PASS 1.\n"
 
@@ -877,6 +1108,16 @@ COMMENT = f"""\
       # span that holds a credential value and ends inside a word reads on, once more, as a value
       # read with the marker as its first piece (the harness's `_past_marker`), whichever rule's
       # span starts it (basecradle-router#561).
+      #
+      # A SECOND PASS ADDS THE READINGS HARNESS 0.225.0 MAKES BESIDE THEM (basecradle-router#578),
+      # as its scrub adds readings after its rules' merge (`_with_spans`): a value past every gap,
+      # a credential value or token opening at a `,` or a `}}` past one, a credential's quoted value
+      # read across lines to its close, a bearer token's JSON-escaped piece, and each literal rule's
+      # value past the gap after its label, after a scheme word and after a label of its own it
+      # holds. Their spans are merged with the first pass's merged spans, never fed into that
+      # merge: each first-pass span is held whole, so the pass never takes less than the rules'
+      # own readings take, and one no added span meets is written exactly as the first pass wrote
+      # it. Only a span the second pass added or lengthened reads on again past a marker.
       #
       # FAILS CLOSED. Nothing here can raise an error, and a pass that cannot vouch for its output
       # (an offset that does not fit, a message longer than `scrub_longest`, more spans than
@@ -1004,6 +1245,19 @@ def _body(only: str | None = None) -> str:
             i=_I + "            ",
         )
         + f"{_I}        }}\n"
+        + "".join(
+            _rule(
+                reading,
+                "assignment",
+                run_body.replace(
+                    _add(_R + "    ", "span_from", "span_to", "c"),
+                    _add(_R + "    ", "span_from", "span_to", "c", into="scrub_added"),
+                ),
+                flags="(?x)",
+                i=_I + "        ",
+            )
+            for reading in (RUN_PAST_GAPS.removeprefix("(?x)"), QUOTED_ACROSS_LINES)
+        )
     )
     heartbeat_body = (
         f'{_R}url = string(hb.url) ?? ""\n'
@@ -1025,14 +1279,22 @@ def _body(only: str | None = None) -> str:
         + f"{_I}    }}\n"
     )
     x_api_key_body = f"{_R}span_to = scrub_pos + length(header.string)\n"
-    x_api_key = _both(
-        X_API_KEY, X_API_KEY_GAP, "header", x_api_key_body + _add(_R, "span_at", "span_to", "x")
-    ) + _rule(
-        X_API_KEY_QUOTED,
-        "header",
-        x_api_key_body
-        + f'{_R}span_to = span_to - length({QUOTE_CLOSES.format(m="header")} ?? "")\n'
-        + _add(_R, "span_at", "span_to", "x"),
+    x_api_key = (
+        _both(
+            X_API_KEY, X_API_KEY_GAP, "header", x_api_key_body + _add(_R, "span_at", "span_to", "x")
+        )
+        + _rule(
+            X_API_KEY_QUOTED,
+            "header",
+            x_api_key_body
+            + f'{_R}span_to = span_to - length({QUOTE_CLOSES.format(m="header")} ?? "")\n'
+            + _add(_R, "span_at", "span_to", "x"),
+        )
+        + _rule(
+            X_API_KEY_WIDE,
+            "header",
+            x_api_key_body + _add(_R, "span_at", "span_to", "x", into="scrub_added"),
+        )
     )
     api_key_body = (
         f"{_R}if assignment.kept == null {{\n"
@@ -1043,29 +1305,47 @@ def _body(only: str | None = None) -> str:
         f"{_R}    span_to = scrub_pos + length(assignment.string)\n"
         "QUOTE_CLOSE" + _add(_R + "    ", "span_from", "span_to", "a") + f"{_R}}}\n"
     )
-    api_key = _both(
-        API_KEY,
-        API_KEY_GAP,
-        API_KEY_LABEL_GAP,
-        API_KEY_EXPANSION,
-        "assignment",
-        api_key_body.replace("QUOTE_CLOSE", ""),
-    ) + _rule(
-        API_KEY_QUOTED,
-        "assignment",
-        api_key_body.replace(
-            "QUOTE_CLOSE",
-            f'{_R}    span_to = span_to - length({QUOTE_CLOSES.format(m="assignment")} ?? "")\n',
-        ),
+    api_key_close = (
+        f'{_R}    span_to = span_to - length({QUOTE_CLOSES.format(m="assignment")} ?? "")\n'
     )
-    query = _rule(
-        QUERY,
-        "query",
+    api_key = (
+        _both(
+            API_KEY,
+            API_KEY_GAP,
+            API_KEY_LABEL_GAP,
+            API_KEY_EXPANSION,
+            "assignment",
+            api_key_body.replace("QUOTE_CLOSE", ""),
+        )
+        + _rule(
+            API_KEY_QUOTED,
+            "assignment",
+            api_key_body.replace("QUOTE_CLOSE", api_key_close),
+        )
+        + _rule(
+            API_KEY_WIDE,
+            "assignment",
+            api_key_body.replace("QUOTE_CLOSE", "").replace(
+                _add(_R + "    ", "span_from", "span_to", "a"),
+                _add(_R + "    ", "span_from", "span_to", "a", into="scrub_added"),
+            ),
+        )
+    )
+    query_body = (
         f"{_R}if query.kept == null {{\n"
         f'{_R}    span_from = span_at + length(string(query.label) ?? "")\n'
         f"{_R}    span_to = scrub_pos + length(query.string)\n"
-        + _add(_R + "    ", "span_from", "span_to", "q")
-        + f"{_R}}}\n",
+        "ADD"
+        f"{_R}}}\n"
+    )
+    query = _rule(
+        QUERY, "query", query_body.replace("ADD", _add(_R + "    ", "span_from", "span_to", "q"))
+    ) + _rule(
+        QUERY_WIDE,
+        "query",
+        query_body.replace(
+            "ADD", _add(_R + "    ", "span_from", "span_to", "q", into="scrub_added")
+        ),
     )
     bearer_body = (
         f'{_R}bare = string(header.bare) ?? ""\n'
@@ -1074,8 +1354,17 @@ def _body(only: str | None = None) -> str:
         + _add(_R + "    ", "span_at", "span_to", "b")
         + f"{_R}}}\n"
     )
-    bearer = _both(BEARER, BEARER_GAP, "header", bearer_body) + _both(
-        BEARER_WORDS, BEARER_WORDS_GAP, "header", bearer_body
+    bearer = (
+        _both(BEARER, BEARER_GAP, "header", bearer_body)
+        + _both(BEARER_WORDS, BEARER_WORDS_GAP, "header", bearer_body)
+        + _rule(
+            BEARER_ESCAPED,
+            "header",
+            bearer_body.replace(
+                _add(_R + "    ", "span_at", "span_to", "b"),
+                _add(_R + "    ", "span_at", "span_to", "b", into="scrub_added"),
+            ),
+        )
     )
     prefix = _rule(
         PREFIX,
@@ -1143,6 +1432,7 @@ def _body(only: str | None = None) -> str:
 {_I}scrub_text = replace(to_string(.message) ?? "", r'\\A', "")
 {_I}scrub_size = length(scrub_text)
 {_I}scrub_spans = {{}}
+{_I}scrub_added = {{}}
 {_I}scrub_taken = []
 {_I}scrub_parity = ""
 {_I}map_cursor = 0
@@ -1156,32 +1446,8 @@ def _body(only: str | None = None) -> str:
 {_I}scrub_failed = scrub_size > scrub_longest
 {_I}if !scrub_failed && scrub_text != "" {{
 {credential}{heartbeat}{x_api_key}{api_key}{query}{bearer}{prefix}{member}{armor}{_I}}}
-{_I}scrub_parts = []
-{_I}scrub_done = 0
-{_I}scrub_open = -1
-{_I}scrub_open_end = -1
-{_I}scrub_open_kind = ""
-{_I}scrub_open_holds_c = false
-{_I}for_each(scrub_spans) -> |span_key, span| {{
-{_I}    span_from = parse_int(span_key, base: 10) ?? -1
-{_I}    span_to = to_int(get(span, [0]) ?? -1) ?? -1
-{_I}    if span_from < 0 || span_to < span_from {{ scrub_failed = true }}
-{_I}    if (string(get(span, [1]) ?? "") ?? "") == "c" {{
-{_reread(_I + "        ", "span_to", "span_to")}{_I}    }}
-{_I}    if scrub_open >= 0 && span_from > scrub_open_end {{
-{_EXTEND.replace(_I + "    ", _I + "        ") * 2}{_I}    }}
-{_I}    span_kind_here = string(get(span, [1]) ?? "") ?? ""
-{_I}    if scrub_open >= 0 && span_from <= scrub_open_end {{
-{_I}        if span_to > scrub_open_end {{ scrub_open_end = span_to }}
-{_I}        if span_kind_here == "c" {{ scrub_open_holds_c = true }}
-{_I}    }} else {{
-{_FLUSH.replace(_I + "    ", _I + "        ")}{_I}        scrub_open = span_from
-{_I}        scrub_open_end = span_to
-{_I}        scrub_open_kind = span_kind_here
-{_I}        scrub_open_holds_c = span_kind_here == "c"
-{_I}    }}
-{_I}}}
-{_EXTEND}{_EXTEND}{_FLUSH}{_I}scrub_rest = slice(scrub_text, scrub_done) ?? null
+{_I}scrub_regions = {{}}
+{_FIRST}{_SECOND}{_I}scrub_rest = slice(scrub_text, scrub_done) ?? null
 {_I}if scrub_rest == null {{ scrub_failed = true }} else {{
 {_I}    scrub_parts = push(scrub_parts, scrub_rest)
 {_I}}}

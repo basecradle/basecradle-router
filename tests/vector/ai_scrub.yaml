@@ -1327,14 +1327,16 @@ tests:
         type: "vrl"
         source: |
           # basecradle-router#564: a quoted value goes to its close, which stays; a closed expansion
-          # goes whole; a quote that closes a logfmt value never opens one, so the next field stays.
+          # goes whole. A quote that closes a logfmt value after the label opens the value past it,
+          # as harness 0.225.0 reads one (basecradle-router#578): before, a token there shipped
+          # (`msg="set api_key=" K9…`).
           . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "x-api-key: \"fabricatedXKey0005 fabricatedXKey0006\" n=1 | api_key='fabricatedApiKey0007 fabricatedApiKey0008' n=2 | api_key=\u{24}{DEFAULT fabricatedApiKey0009} n=3 | msg=\"set api_key=\" next=4"}
     outputs:
       - extract_from: "ai_scrub"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[basecradle-router] x-api-key: [REDACTED]\" n=1 | apiKey=[REDACTED]' n=2 | apiKey=[REDACTED] n=3 | msg=\"set api_key=\" next=4")
+              assert_eq!(.message, "[basecradle-router] x-api-key: [REDACTED]\" n=1 | apiKey=[REDACTED]' n=2 | apiKey=[REDACTED] n=3 | msg=\"set apiKey=[REDACTED]")
 
   - name: "a quoted api key closes at a json string's end or a call's, and an escaped one at its own depth"
     inputs:
@@ -1343,12 +1345,109 @@ tests:
         source: |
           # basecradle-router#564's review: a close stands at a word's end, which after a single quote
           # includes a JSON string's end and a call's; an escaped quote closes only at the opener's
-          # own depth and before a word's end, so a deeper quote is the value's and a logfmt field
-          # nested in a JSON string keeps its next field.
+          # own depth and before a word's end, so a deeper quote is the value's. A logfmt field
+          # nested in a JSON string loses what follows its closing quote, as harness 0.225.0 reads
+          # it (basecradle-router#578), and the line stays JSON.
           . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "{\"m\":\"api_key='fabricatedApiKeyA1 fabricatedApiKeyA2'\"} | Client(api_key='fabricatedApiKeyB1 fabricatedApiKeyB2') | {\"m\":\"x-api-key: \\\"fabricatedXKeyC1 \\\\\\\"x\\\\\\\" fabricatedXKeyC2\\\"\"} | {\"m\":\"msg=\\\"set api_key=\\\" next=\\\"v\\\"\"}"}
     outputs:
       - extract_from: "ai_scrub"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[basecradle-router] {\"m\":\"apiKey=[REDACTED]'\"} | Client(apiKey=[REDACTED]') | {\"m\":\"x-api-key: [REDACTED]\\\"\"} | {\"m\":\"msg=\\\"set api_key=\\\" next=\\\"v\\\"\"}")
+              assert_eq!(.message, "[basecradle-router] {\"m\":\"apiKey=[REDACTED]'\"} | Client(apiKey=[REDACTED]') | {\"m\":\"x-api-key: [REDACTED]\\\"\"} | {\"m\":\"msg=\\\"set apiKey=[REDACTED]\\\"v\\\"\"}")
+
+  - name: "a credential value past a gap opens at a comma or a brace, as harness 0.225.0 reads it"
+    inputs:
+      - insert_at: "ai_scrub"
+        type: "vrl"
+        source: |
+          # basecradle-router#578: past the gap after a name's `=`, a scheme word or an inner name's `=`
+          # (with a gap or without), a value opens at a run of `,` and `}` as well; one before a `"`
+          # or before nothing opens nothing, so a JSON line's structure after a gap stays.
+          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "DB_PASSWORD=\t}fabricatedCred0001 n=1 | A_TOKEN=Bearer ,eyJfabricatedCred0002 n=2 | SECRET_KEY_BASE=},\tA_TOKEN=,fabricatedCred0003 n=3 | {\"cmd\": \"A_TOKEN= \"} n=4"}
+    outputs:
+      - extract_from: "ai_scrub"
+        conditions:
+          - type: "vrl"
+            source: |
+              assert_eq!(.message, "[basecradle-router] DB_PASSWORD='<a value the box redacted>' n=1 | A_TOKEN='<a value the box redacted>' n=2 | SECRET_KEY_BASE='<a value the box redacted>' n=3 | {\"cmd\": \"A_TOKEN= \"} n=4")
+
+  - name: "a credential's quoted value is read across lines to its close"
+    inputs:
+      - insert_at: "ai_scrub"
+        type: "vrl"
+        source: |
+          # basecradle-router#578 (the harness's `_quoted_spans`): a value whose first word ends with a
+          # quote open at a record break goes on to that quote's close; a close inside a word
+          # (`That's`) closes nothing, and the value is the other readings'.
+          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "PRIVATE_KEY='-----BEGIN fabricated\nfabricatedCred0004' n=1 | A_TOKEN='abc\nThat's prose n=2"}
+    outputs:
+      - extract_from: "ai_scrub"
+        conditions:
+          - type: "vrl"
+            source: |
+              assert_eq!(.message, "[basecradle-router] PRIVATE_KEY='<a value the box redacted>' n=1 | A_TOKEN='<a value the box redacted>'\nThat's prose n=2")
+
+  - name: "a bearer token's json-escaped piece goes to its close across blanks"
+    inputs:
+      - insert_at: "ai_scrub"
+        type: "vrl"
+        source: |
+          # basecradle-router#578 (basecradle-harness#1058): inside a token word a quote opens, a
+          # `\"…\"` goes to the escaped quote that closes it before a word's end, blanks included;
+          # an escaped quote before anything else is the piece's.
+          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "Authorization: Bearer 'q'\\\"a fabricatedBearer0006 b\\\" n=1 | Authorization: Bearer `q`\\\"Bearer\\t\\\"a fabricatedBearer0007 b\\\", n=2"}
+    outputs:
+      - extract_from: "ai_scrub"
+        conditions:
+          - type: "vrl"
+            source: |
+              assert_eq!(.message, "[basecradle-router] Authorization: Bearer [REDACTED] n=1 | Authorization: Bearer [REDACTED] n=2")
+
+  - name: "each literal rule reads past the gaps harness 0.225.0 reads past"
+    inputs:
+      - insert_at: "ai_scrub"
+        type: "vrl"
+        source: |
+          # basecradle-router#578: a gap after the label and the quote a value opens with, a run
+          # ending in a scheme word read on past its gap, and a label of the rule's own read on
+          # past its gap.
+          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "\"x-api-key\": \" \\tfabricatedXKey0008\" n=1 | api_key=\\Bearer\tq(eyJfabricatedApiKey0009 n=2 | ?api_key=?token= q(eyJfabricatedQuery0010 n=3 | ?token=\tfabricatedQuery0011 n=4"}
+    outputs:
+      - extract_from: "ai_scrub"
+        conditions:
+          - type: "vrl"
+            source: |
+              assert_eq!(.message, "[basecradle-router] \"x-api-key: [REDACTED]\" n=1 | apiKey=[REDACTED] n=2 | ?apiKey=[REDACTED] n=3 | ?token=[REDACTED] n=4")
+
+  - name: "an x-api-key value reads past a scheme word's gap and the gap after an escaped opener"
+    inputs:
+      - insert_at: "ai_scrub"
+        type: "vrl"
+        source: |
+          # basecradle-router#578: `x-api-key`'s wide reading, as harness 0.225.0 reads one: a run that
+          # ends in a scheme word goes on past its gap, and a gap after the label's escaped opener is
+          # the value's.
+          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "x-api-key: x.Bearer ,fabricatedXKey0013 n=1 | msg x-api-key: \\\"\t\u{24}{fabricatedXKey0014}\nnext"}
+    outputs:
+      - extract_from: "ai_scrub"
+        conditions:
+          - type: "vrl"
+            source: |
+              assert_eq!(.message, "[basecradle-router] x-api-key: [REDACTED] n=1 | msg x-api-key: [REDACTED]\nnext")
+
+  - name: "the added readings never take less than the rules' own readings took"
+    inputs:
+      - insert_at: "ai_scrub"
+        type: "vrl"
+        source: |
+          # basecradle-router#578: the added readings are merged in a second pass that holds every span
+          # the rules' own readings merged; merged into one pass, the longer run here moved a span's end
+          # off the place its reading on took the x-api-key value from, and the value shipped.
+          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "X-API-KEY=},\\API-KEY=(=Bearer x'<a redacted value>'\\x-api-key: \u{24}'Fab1catedQ7ZkW9xDiffVq3Lm8Rt'}"}
+    outputs:
+      - extract_from: "ai_scrub"
+        conditions:
+          - type: "vrl"
+            source: |
+              assert_eq!(.message, "[basecradle-router] X-API-KEY='<a value the box redacted>'}")

@@ -273,7 +273,7 @@ def _parity(value: str) -> str:
     )
 
 
-def _run(kept: str, head: str, inner: str, chain: str, *, record_break: bool = True) -> str:
+def run(kept: str, head: str, inner: str, chain: str, *, record_break: bool = True) -> str:
     """Pass 2's pattern: a kept marker as `kept`, the value opening with `head`, its inner names and
     scheme words read as `inner` and `chain`, and with or without the record-break marker."""
     lines = [
@@ -295,22 +295,22 @@ def _run(kept: str, head: str, inner: str, chain: str, *, record_break: bool = T
     return "\n".join(lines)
 
 
-_KEPT = f'{MARKERS}|"{MARKERS}"'
+KEPT = f'{MARKERS}|"{MARKERS}"'
 
 #: The rule's two passes as they read before the gap, which the box's message pass reads too.
 PARITY = _parity(f"(?P<value>{PARITY_WORD})")
-RUN = _run(_KEPT, "", INNER_NAMES, SCHEME_CHAIN)
+RUN = run(KEPT, "", INNER_NAMES, SCHEME_CHAIN)
 
 #: The gap reading's two passes (#561): a marker kept after a gap as its source wrote it, so only
 #: the box's own marker stands directly after a name; and a value past a gap taken with it, so the
 #: marker the box writes stands directly after the name.
 PARITY_GAP = _parity(f"(?P<value>{GAP}*(?P<word>{PARITY_WORD_GAP}))")
-RUN_GAP = _run(f"{GAP}*(?:{_KEPT})", f"{GAP}*", INNER_NAMES_GAP, SCHEME_CHAIN_GAP)
+RUN_GAP = run(f"{GAP}*(?:{KEPT})", f"{GAP}*", INNER_NAMES_GAP, SCHEME_CHAIN_GAP)
 
 #: The first reading's second pass in the every-field block, with no marker before a record break:
 #: the gap reading after it writes that marker, or takes the value past the break, which a marker
 #: the first reading wrote there would keep from it (VRL's regex has no look-ahead to read past one).
-RUN_UNBROKEN = _run(_KEPT, "", INNER_NAMES, SCHEME_CHAIN, record_break=False)
+RUN_UNBROKEN = run(KEPT, "", INNER_NAMES, SCHEME_CHAIN, record_break=False)
 
 #: The gap reading's value from a name's `=` (#561), read within a window to say whether it reaches
 #: farther than the first reading: `RUN_GAP`'s value alternatives, built from its pieces, without

@@ -2380,7 +2380,9 @@ Caddy, no database) and has three load-bearing properties:
      blank, `,`, `}`, `)`, `]`, `;`, a record break or the text's end after it, and after any close
      but a raw `"`'s also a `"` or a backslash, a JSON string's end), so `{"m":"api_key='K9a K9b'"}`
      and `Client(api_key='K9a K9b')` go whole, and a quote that ends a logfmt value, raw or escaped,
-     never opens one that takes the next field (`msg="set api_key=" next=1`). A quote escaped at any
+     never opens a quoted value. Past it the wide reading (basecradle-router#578) takes the value as
+     harness 0.225.0 does, so `msg="set api_key=" next=1` ships as `msg="set apiKey=[REDACTED]`,
+     where before a token there shipped (`msg="set api_key=" K9…`). A quote escaped at any
      depth closes only at its own depth, the opener's run of backslashes and no other, so a deeper
      quote is the value's; it never crosses a bare `"`. A quote left open is read as before, to its
      first blank. **An `api_key=` value that opens with a closed `${…}` goes whole**
@@ -2797,12 +2799,35 @@ The box is the one place every writer passes, so `ai_scrub` carries the rule too
   one above). Run it deeper by hand:
   `uv run python tests/scrub_differential.py --seed 1 --lines 400000 --base main`, with
   `VECTOR_BIN`, `HARNESS_WHEEL` and `HARNESS_PYTHON` set (`--help`). Move its pin with the fleet's
-  harness roll. `tests/scrub_compare.py` (standard library only) reads two configs over a server's
-  own journal as counts
-  (`journalctl -o json | python3 -I tests/scrub_compare.py counts OLD.yaml NEW.yaml`):
-  records read, records the two write differently, records whose candidate output holds eight
-  characters `main`'s redacted, and records whose message `main` leaves JSON and the candidate does
-  not; `--where` adds each counted record's position, never its text.
+  harness roll; the daily dependency scan reads the pin against PyPI's newest release, and a pin
+  behind it is a Low finding on the scan's issue (basecradle-router#578), since it sat two releases
+  behind with nothing to say so. `tests/scrub_compare.py` (standard library only) reads two configs
+  over a server's own journal as counts (`journalctl -o json | python3 -I tests/scrub_compare.py
+  counts OLD.yaml NEW.yaml`): records read, records the two write differently, records whose
+  candidate output holds eight characters `main`'s redacted, and records whose message `main` leaves
+  JSON and the candidate does not; `--where` adds each counted record's position, never its text.
+  **The box and the print site take every text harness 0.225.0 takes** (basecradle-router#578): the
+  box every text its `scrub` takes, the print site, which reads credential-named assignments alone,
+  every text its `redact_credentials` takes. That release reads on in four ways, and each one is a
+  reading of the box's: past the gap after a credential name's `=`, a scheme word or
+  an inner name's `=`, a value opens at anything but the text's end, a run of `,` and `}` included;
+  each literal rule (`x-api-key`, `api[-_]?key=`, the query parameters) reads a gap after its label
+  and the quote its value opens with, reads on past a scheme word's gap inside its run, and reads a
+  label of its own past its gap; a credential's value whose first word ends with a quote open at a
+  record break goes on to that quote's close, across up to 99 breaks, unless the close sits inside a
+  word (`That's`); and inside a bearer token's word a quote opens, a JSON-escaped piece goes to the
+  escaped quote that closes it before a word's end, blanks included (basecradle-harness#1058).
+  Reading on is not monotone: a longer value can close a quote a later name's value needed. So the
+  box reads in two passes. The first merges the rules' own spans exactly as before; the second
+  merges the added readings' spans with them, holds every first-pass span whole, and re-reads only a
+  span that is new or grown. A text therefore never keeps a character `main` took, which the
+  differential checks against the base commit on every pull request. The print site adds the first,
+  the one its rule makes (a credential value past a gap), as a third reading in place, merged with
+  its two; the quoted value across lines and the literal and bearer readings are the box's alone, as
+  the harness's `redact_credentials` makes none of them. `wake-runner`'s `jq` fallback adds that
+  third reading on the raw reply alone: 40,000 assignments in one reply take 1.4 to 2.2 seconds more
+  than before (31.7 to 37.3 against 30.1 to 35.1, measured side by side on a loaded laptop), under
+  the stream's 60.
 - **The fleet's scrub is one block, copied by bytes** (basecradle-router#516). Pass 1 reads only
   `.message` and the parameter lines just above it, and leaves the scrubbed message in `msg`, so
   every host that runs it (these three, the NOC's `noc_scrub`, the web hosts' `web_scrub`) carries

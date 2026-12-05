@@ -79,8 +79,8 @@ from basecradle_router.logfmt import redact_credentials  # noqa: E402
 #: The harness release the fleet runs (the NOC's inventory pin), and its wheel's sha256 as PyPI
 #: publishes it. Move both with the fleet's harness roll; CI downloads exactly this file
 #: (ci.yml → "Fetch the Harness's Scrub"), and `tests/harness_scrub.py` refuses any other bytes.
-HARNESS_VERSION = "0.198.4"
-HARNESS_WHEEL_SHA256 = "ba0741a2302ccf97b122679324e6ebe6bde903b6d10813ce628bef421ed49aa1"
+HARNESS_VERSION = "0.225.0"
+HARNESS_WHEEL_SHA256 = "680a40806b2fe352cdfa78b8be8281ae32ce0b391081588c248502ef9352efa1"
 
 # --- the secret ----------------------------------------------------------------------------------
 
@@ -888,14 +888,27 @@ class Row:
 
 def _credential_value_to_secret(text: str) -> str | None:
     """What a credential-named value holds from its `=` to the secret, read as the print site (and
-    the harness, byte for byte) reads a value, when the secret is in that value; else None."""
-    at, pos = text.find(SECRET), 0
-    while (name := logfmt._CREDENTIAL_NAME.search(text, pos)) is not None:
-        end = logfmt._value_end(text, name.end())
-        if name.end() <= at < end:
-            return text[name.end() : at]
-        pos = max(end, name.end())
+    the harness, byte for byte) reads a value, when the secret is in that value; else None. The
+    first reading is tried first, then the reading past a gap (#578, harness 0.225.0), where a
+    value opens at anything after the gap."""
+    at = text.find(SECRET)
+    for gap in (False, True):
+        pos = 0
+        while (name := logfmt._CREDENTIAL_NAME.search(text, pos)) is not None:
+            end = logfmt._value_end(text, name.end(), gap, wide=gap)
+            if name.end() <= at < end:
+                return text[name.end() : at]
+            pos = max(end, name.end())
     return None
+
+
+#: A value's opening the box reads past (#516, #578): a gap and a run of `,` and `}`.
+_OPENING = re.compile(logfmt._GAP_CLASS + "*[,}]*")
+
+
+def _after_its_opening(value: str) -> str:
+    """`value` without the gap and the run of `,` and `}` it opens with, which the box takes."""
+    return value[_OPENING.match(value).end() :]
 
 
 _SCHEME_AND_BLANKS = re.compile(r"(?i:bearer)\s+")
@@ -1021,8 +1034,31 @@ def _in_a_query_value(text: str, facts: Facts) -> bool:
     at = text.find(SECRET)
     return any(
         not re.search(r"[&\s]", text[_LEADING_SCHEMES.match(text, label.end()).end() : at])
+        or _reaches_past_its_gaps(text, label.end(), at)
         for label in _QUERY_LABEL.finditer(text, 0, at)
     )
+
+
+#: The harness's query value run (`_QUERY_RUN`), and a gap (`_GAP_CHAR`).
+_QUERY_RUN = re.compile(r"[^&\s]*")
+_HARNESS_GAP = re.compile(r"[\s\x00-\x1f\x7f-\x9f]*")
+
+
+def _reaches_past_its_gaps(text: str, start: int, at: int) -> bool:
+    """Whether a query value from `start` reaches `at` with a `"` before it, read as harness 0.225.0
+    reads one (#578): past the gap after its label, and on past the gap after a run that ends in a
+    scheme word, to the run after it, again while it does (`_past_scheme_gaps`). The box's value
+    stops at that `"`, as in the row's reason."""
+    pos = _HARNESS_GAP.match(text, start).end()
+    pos = _LEADING_SCHEMES.match(text, pos).end()
+    floor = pos
+    while (end := _QUERY_RUN.match(text, pos).end()) < at:
+        if end - floor < 6 or text[end - 6 : end].lower() != "bearer":
+            return False
+        if (gap := _HARNESS_GAP.match(text, end).end()) == end:
+            return False
+        pos = gap
+    return '"' in text[start:at]
 
 
 def _credential(test: Callable[[str], bool]) -> Callable[[str, Facts], bool]:
@@ -1130,7 +1166,7 @@ STATED: list[Row] = [
     Row(
         "box",
         "a canary stop inside a value",
-        _credential(lambda value: bool(set(value) & set(",}"))),
+        _credential(lambda value: bool(set(_after_its_opening(value)) & set(",}"))),
         "The box's value ends at a `,` or a `}`, structure on a JSON line, as the canary's run"
         " does (one opening the value is read past, #516); the harness reads the shell word.",
         "deploy/README.md “Where the box reads less than the print site, by design”",
@@ -1195,7 +1231,7 @@ STATED: list[Row] = [
         " substitution one level deep, in both its readings; the harness's shell word crosses the"
         " quote and nests, so its token runs on where the box's ends.",
         "deploy/README.md “no piece but a double-quoted one crosses one”",
-        "Bearer $(Bearer q$(Fab1catedQ7ZkW9xDiffVq3Lm8Rt))",
+        'Bearer $("\t)"a Fab1catedQ7ZkW9xDiffVq3Lm8Rt b".;)',
     ),
     Row(
         "box",
@@ -1204,7 +1240,7 @@ STATED: list[Row] = [
         "A scheme word the harness reads inside the token's own piece lies past a bare `\"`, where"
         " the box's piece stops, so the box reads it as a scheme word and ends the token there.",
         "deploy/README.md “no piece but a double-quoted one crosses one”",
-        'Bearer `\\"a b\\"bearer  q(eyJFab1catedQ7ZkW9xDiffVq3Lm8Rt`',
+        'Bearer \'q KBearer K"a Fab1catedQ7ZkW9xDiffVq3Lm8Rt b""}',
     ),
     Row(
         "box",

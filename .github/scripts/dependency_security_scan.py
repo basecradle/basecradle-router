@@ -12,7 +12,11 @@ library: ``uv.lock`` is what the daemon's box installs (the deploy's ``uv sync -
 so a stale pin is a stale package on the fleet's crown-jewels box. The capital learned the
 lesson on 2026-11-04, when a Rails security release went unnoticed for 23 hours
 (basecradle#750). This is the clock: ``osv-scanner`` against ``uv.lock``, every day,
-against ``main``.
+against ``main``. Beside it, the differential's pinned harness is read against PyPI's newest
+release (#578): ``tests/scrub_differential.py`` holds the box's scrub and the print site to the
+harness's own scrub at ``HARNESS_VERSION``, and a pin behind the newest release holds them to a
+scrub the fleet no longer runs. It sat two releases behind with nothing to say so, until the
+capital found it; a pin behind is now a finding the way an advisory is.
 
 The decisions are a port of the capital's ``lib/dependency_security_scan.rb``, by way of
 basecradle-python's ``scripts/dependency_security_scan.py`` (basecradle-python#317), kept
@@ -33,6 +37,8 @@ import os
 import re
 import subprocess
 import sys
+import time
+import urllib.request
 from collections import Counter
 from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass, replace
@@ -51,7 +57,7 @@ PAGING_LABEL = "needs-human"
 INBOX_LABEL = "needs-capital"
 
 SEVERITY_ORDER = ("critical", "high", "medium", "moderate", "low", "none", "unknown")
-ECOSYSTEM_NAMES = {"pypi": "Python package"}
+ECOSYSTEM_NAMES = {"pypi": "Python package", "harness-pin": "Pinned harness"}
 
 # The only author whose issues are the scan's own. This repository is public, so anyone
 # can open an issue with the scan's title and a marker of their choosing; one the scan did
@@ -74,6 +80,24 @@ OSV_SCANNER = ("osv-scanner", "scan", "source", "--lockfile", "uv.lock", "--form
 
 # GitHub's rating vocabulary, which is what a CVSS score is translated into.
 GHSA_SEVERITIES = frozenset({"critical", "high", "moderate", "low"})
+
+# The differential's pinned harness (#578), and where PyPI says what its releases are. A pin
+# behind the newest release is rated Low: the box and the print site are then held to an older
+# scrub than the fleet runs, which is no advisory against anything installed, so it goes to the
+# capital's inbox and pages nobody.
+HARNESS_PIN_FILE = "tests/scrub_differential.py"
+HARNESS_PIN = re.compile(r'^HARNESS_VERSION = "([^"\n]+)"$', re.MULTILINE)
+HARNESS_PACKAGE = "basecradle-harness"
+# PyPI's Index API (PEP 691, with PEP 700's `versions`): the JSON API's `releases` key, which
+# would serve the same, is deprecated in its favour (docs.pypi.org/api/json).
+HARNESS_INDEX = f"https://pypi.org/simple/{HARNESS_PACKAGE}/"
+HARNESS_INDEX_TYPE = "application/vnd.pypi.simple.v1+json"
+HARNESS_DISTRIBUTION = HARNESS_PACKAGE.replace("-", "_")
+STALE_PIN_SEVERITY = "low"
+
+# A final release: numbers and dots alone. A pre-release, a development or a local version is
+# never the one the fleet runs, so it is never the newest.
+FINAL_RELEASE = re.compile(r"\d+(?:\.\d+)*")
 
 
 class ScanError(Exception):
@@ -302,6 +326,15 @@ TITLE_LIMIT = 200
 
 # The issues' fixed paragraphs, each one unbroken line in the body as in the capital's and
 # basecradle-python's, held here so the templates and this file both stay readable.
+HARNESS_PIN_NEXT = (
+    "A pinned harness behind PyPI's newest release is moved on its own branch: "
+    "`HARNESS_VERSION` and `HARNESS_WHEEL_SHA256` in `tests/scrub_differential.py` and in "
+    "`.github/workflows/ci.yml` (*Fetch the Harness's Scrub*), the checksum read from that "
+    "release's wheel on PyPI, then the differential run against it "
+    "(`uv run python tests/scrub_differential.py`) until the box's scrub and the print site "
+    "take every text that release's scrub takes."
+)
+
 ADVISORIES_NEXT = (
     "The fix is a bump on its own branch: `uv lock --upgrade-package <package>==<fixed "
     "version>`, the minimum version that resolves the advisory, then the Critical and High "
@@ -510,17 +543,17 @@ class DependencySecurityScan:
 
 {self._headline(carried)}
 
-- **Where:** `uv.lock` at `{self._sha}` (`{self._ref}`).
+- **Where:** `uv.lock`, and the differential's pinned harness, at `{self._sha}` (`{self._ref}`).
 - **When:** scanned {self._when()}, by the scheduled scan and not by a session: {self._run_url}
-- **Actor:** none. These are public upstream disclosures, not events on our systems.
-- **Class:** a dependency advisory.
+- **Actor:** none. These are public upstream disclosures and releases, not events on our systems.
+- **Class:** {self._class()}.
 - **Contained So Far:** nothing. Nobody has read these against the router yet.
 
 {table}
 {self._carried_note(carried)}
 ## What Happens Next
 
-{ADVISORIES_NEXT}
+{self._next()}
 
 ## How This Was Routed
 
@@ -529,6 +562,22 @@ class DependencySecurityScan:
 {_marker({"advisories": current})}
 """
 
+    # A pinned harness behind its newest release (#578) rides this issue, but it is no advisory
+    # against anything `main` resolves, so the text names each kind of finding for what it is.
+    def _kinds(self) -> tuple[list[Advisory], list[Advisory]]:
+        pins = [a for a in self.advisories if a.ecosystem == "harness-pin"]
+        return [a for a in self.advisories if a.ecosystem != "harness-pin"], pins
+
+    def _class(self) -> str:
+        advisories, pins = self._kinds()
+        kinds = ["a dependency advisory"] if advisories or not pins else []
+        return "; ".join(kinds + (["a pinned harness behind its newest release"] if pins else []))
+
+    def _next(self) -> str:
+        advisories, pins = self._kinds()
+        texts = [ADVISORIES_NEXT] if advisories or not pins else []
+        return "\n\n".join(texts + ([HARNESS_PIN_NEXT] if pins else []))
+
     def _headline(self, carried: dict[str, str]) -> str:
         if not self.advisories and carried:
             return (
@@ -536,10 +585,17 @@ class DependencySecurityScan:
             )
         if not self.advisories:
             return "The daily scan of `main` finds no advisory now. Close this issue by hand."
-        return (
-            f"The daily scan of `main` found **{_count_of(self.advisories)}** against what "
-            f"`main` resolves: {_tally(self.advisories)}."
+        advisories, pins = self._kinds()
+        behind = (
+            "The differential's pinned harness is behind PyPI's newest release." if pins else ""
         )
+        if not advisories:
+            return behind
+        found = (
+            f"The daily scan of `main` found **{_count_of(advisories)}** against what "
+            f"`main` resolves: {_tally(advisories)}."
+        )
+        return f"{found} {behind}".rstrip()
 
     def _routing(self) -> str:
         if not self.advisories:
@@ -714,7 +770,114 @@ def scan_pypi(root: Path) -> list[Advisory]:
     return parse_osv_scanner(process.stdout, process.returncode)
 
 
-SCANNERS: dict[str, Callable[[Path], list[Advisory]]] = {"pypi": scan_pypi}
+def _release(version: str) -> tuple[int, ...] | None:
+    """A final release's numbers, to compare by, trailing zeros dropped as PEP 440 drops them
+    (`0.225` is `0.225.0`); ``None`` for any other version."""
+    if not FINAL_RELEASE.fullmatch(version):
+        return None
+    numbers = [int(part) for part in version.split(".")]
+    while len(numbers) > 1 and numbers[-1] == 0:
+        numbers.pop()
+    return tuple(numbers)
+
+
+def _file_version(filename: Any) -> str | None:
+    """The version a distribution file of the harness carries in its name: a wheel's second
+    field, an sdist's tail after the project's name."""
+    if not isinstance(filename, str):
+        return None
+    if filename.endswith(".whl"):
+        fields = filename[: -len(".whl")].split("-")
+        return fields[1] if len(fields) >= 5 else None
+    for suffix in (".tar.gz", ".zip"):
+        if filename.endswith(suffix):
+            stem = filename[: -len(suffix)]
+            for name in (HARNESS_DISTRIBUTION, HARNESS_PACKAGE):
+                if stem.startswith(f"{name}-"):
+                    return stem[len(name) + 1 :]
+    return None
+
+
+def stale_pin(pinned: str, index: Any) -> Advisory | None:
+    """The finding when ``pinned`` is behind the newest final release in ``index`` (PyPI's Index
+    API JSON for the harness: its ``versions`` and its ``files``); ``None`` when it is not. A
+    version with no file, or whose every file is yanked, is no release.
+
+    The finding is keyed on the pin, never on the newest release: a release published while the
+    pin stays behind is the same finding, never a new one beside a resolved one."""
+    pin = _release(pinned)
+    if pin is None:
+        raise ScanError(f"the pinned harness {pinned!r} is no final release")
+    versions = index.get("versions") if isinstance(index, dict) else None
+    files = index.get("files") if isinstance(index, dict) else None
+    if not isinstance(versions, list) or not isinstance(files, list):
+        raise ScanError("PyPI's index holds no versions and files for the harness")
+    served = {
+        _file_version(f.get("filename"))
+        for f in files
+        if isinstance(f, dict) and not f.get("yanked")
+    }
+    offered = [
+        (numbers, version)
+        for version in versions
+        if isinstance(version, str)
+        and version in served
+        and (numbers := _release(version)) is not None
+    ]
+    if not offered:
+        raise ScanError("PyPI's index holds no final release of the harness")
+    newest, version = max(offered)
+    if newest <= pin:
+        return None
+    return Advisory(
+        ecosystem="harness-pin",
+        package=HARNESS_PACKAGE,
+        affected=pinned,
+        id=f"pin-{pinned}",
+        severity=STALE_PIN_SEVERITY,
+        title=(
+            f"The differential's pinned harness is {pinned}; PyPI's newest release is {version}"
+        ),
+        url=f"https://pypi.org/project/{HARNESS_PACKAGE}/{version}/",
+    )
+
+
+def _fetch_index() -> Any:
+    request = urllib.request.Request(HARNESS_INDEX, headers={"Accept": HARNESS_INDEX_TYPE})
+    with urllib.request.urlopen(request, timeout=60) as response:
+        return json.load(response)
+
+
+def harness_index(
+    fetch: Callable[[], Any] = _fetch_index,
+    sleep: Callable[[float], None] = time.sleep,
+    attempts: int = 3,
+) -> Any:
+    """PyPI's index for the harness, asked again after a failure, 10 and then 20 seconds on: one
+    brief error at PyPI would otherwise reach no verdict, withhold the heartbeat and file the scan
+    as broken with nothing wrong in `main`. The last failure is raised."""
+    for attempt in range(attempts - 1):
+        try:
+            return fetch()
+        except (OSError, ValueError):
+            sleep(10 * 2**attempt)
+    return fetch()
+
+
+def scan_harness_pin(root: Path, index: Callable[[], Any] = harness_index) -> list[Advisory]:
+    """The differential's pinned harness against PyPI's newest final release (#578). A pin
+    that cannot be read, or an answer that cannot be, reaches no verdict."""
+    found = HARNESS_PIN.findall((root / HARNESS_PIN_FILE).read_text())
+    if len(found) != 1:
+        raise ScanError(f"{HARNESS_PIN_FILE} pins the harness {len(found)} times, not once")
+    finding = stale_pin(found[0], index())
+    return [finding] if finding else []
+
+
+SCANNERS: dict[str, Callable[[Path], list[Advisory]]] = {
+    "pypi": scan_pypi,
+    "harness-pin": scan_harness_pin,
+}
 
 # The repository root, where ``uv.lock`` is: this file is ``.github/scripts/<name>``.
 ROOT = Path(__file__).resolve().parents[2]

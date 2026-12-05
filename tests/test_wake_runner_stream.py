@@ -365,7 +365,7 @@ _AGREED = "\n".join(
         "A_TOKEN= 'q B_TOKEN=fabricatedSecret01 next=1",
         "A_TOKEN= 'q B_TOKEN=x\tz next=1 | C_TOKEN= `q D_TOKEN=x next=2",
         "A_TOKEN= 'q B_TOKEN=fabricatedSecret01 next=1 \ufdd0",
-        "A_TOKEN= 'q B_TOKEN=fabricatedSecret01 next=1 \x00 \ufdd0",
+        "A_TOKEN= 'q B_TOKEN=fabricatedSecret01 next=1 \n \ufdd0",
         # A JSON-escaped value goes whole, at every depth, or opens nothing where it holds what the
         # shell word opens on (#580).
         '{"m":"API_KEY=\\"a b\\"","n":"keep"} | {"cmd": "export API_KEY=\\"K9abc\\"", "rc": 0}',
@@ -416,6 +416,9 @@ def test_the_fallback_never_leaves_a_line_the_canary_reads(tmp_path: Path, canar
             "A_KEY=abc\tdefghijk x",
             'A_TOKEN="never closed and the rest',
             "Z_TOKEN=" + "x" * 50,
+            # A quote open at a record break other than a newline ends the translator's value
+            # there; the fallback's word reads on through the break (#578).
+            "A_TOKEN= 'q B_TOKEN=fabricatedSecret01 next=1 \x00 \ufdd0",
         ]
     )
     out = _fallback(tmp_path, reply)
@@ -838,7 +841,9 @@ def test_the_fallback_reads_many_assignments_in_seconds(tmp_path: Path, assignme
     # (#505). The redaction reads 256 a search, and `stream` times out at 60 s. Each value a gap
     # follows costs a compiled gap reading of its window (#578): 15 to 19 s a pass, where it was
     # 3 to 5, and every reply is read in two passes, with the piece and as `main` read it (#578):
-    # 28 to 32 s here, a cost the capital accepted on #578.
+    # 28 to 32 s here, a cost the capital accepted on #578. The reading past every gap (#578,
+    # harness 0.225.0) reads the raw reply once more: 1.4 to 2.2 s more, side by side on a loaded
+    # laptop.
     reply = assignment * 40_000
     started = time.monotonic()
     out = _fallback(tmp_path, reply)
