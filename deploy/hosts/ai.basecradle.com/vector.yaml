@@ -238,14 +238,15 @@ transforms:
                               span_had = -1
                               span_prior = get(scrub_spans, [span_key, 0]) ?? null
                               if span_prior != null { span_had = to_int(span_prior) ?? -1 }
-                              if span_had < 0 && scrub_count >= scrub_most {
+                              span_counted = span_had >= 0 || (get(scrub_added, [span_key, 0]) ?? null) != null
+                              if !span_counted && scrub_count >= scrub_most {
                                   scrub_failed = true
                               } else if span_had < 0 || span_to > span_had {
                                   span_kind = "c"
                                   if span_had >= 0 { span_kind = string(get(scrub_spans, [span_key, 1]) ?? "c") ?? "c" }
                                   span_new, span_err = set(scrub_spans, [span_key], [span_to, span_kind])
                                   if span_err == null { scrub_spans = span_new } else { scrub_failed = true }
-                                  if span_had < 0 { scrub_count = scrub_count + 1 }
+                                  if !span_counted { scrub_count = scrub_count + 1 }
                               }
                           }
                       }
@@ -271,14 +272,15 @@ transforms:
                               span_had = -1
                               span_prior = get(scrub_spans, [span_key, 0]) ?? null
                               if span_prior != null { span_had = to_int(span_prior) ?? -1 }
-                              if span_had < 0 && scrub_count >= scrub_most {
+                              span_counted = span_had >= 0 || (get(scrub_added, [span_key, 0]) ?? null) != null
+                              if !span_counted && scrub_count >= scrub_most {
                                   scrub_failed = true
                               } else if span_had < 0 || span_to > span_had {
                                   span_kind = "c"
                                   if span_had >= 0 { span_kind = string(get(scrub_spans, [span_key, 1]) ?? "c") ?? "c" }
                                   span_new, span_err = set(scrub_spans, [span_key], [span_to, span_kind])
                                   if span_err == null { scrub_spans = span_new } else { scrub_failed = true }
-                                  if span_had < 0 { scrub_count = scrub_count + 1 }
+                                  if !span_counted { scrub_count = scrub_count + 1 }
                               }
                           }
                       }
@@ -357,14 +359,15 @@ transforms:
                               span_had = -1
                               span_prior = get(scrub_spans, [span_key, 0]) ?? null
                               if span_prior != null { span_had = to_int(span_prior) ?? -1 }
-                              if span_had < 0 && scrub_count >= scrub_most {
+                              span_counted = span_had >= 0 || (get(scrub_added, [span_key, 0]) ?? null) != null
+                              if !span_counted && scrub_count >= scrub_most {
                                   scrub_failed = true
                               } else if span_had < 0 || span_to > span_had {
                                   span_kind = "c"
                                   if span_had >= 0 { span_kind = string(get(scrub_spans, [span_key, 1]) ?? "c") ?? "c" }
                                   span_new, span_err = set(scrub_spans, [span_key], [span_to, span_kind])
                                   if span_err == null { scrub_spans = span_new } else { scrub_failed = true }
-                                  if span_had < 0 { scrub_count = scrub_count + 1 }
+                                  if !span_counted { scrub_count = scrub_count + 1 }
                               }
                           }
                       }
@@ -443,14 +446,15 @@ transforms:
                               span_had = -1
                               span_prior = get(scrub_spans, [span_key, 0]) ?? null
                               if span_prior != null { span_had = to_int(span_prior) ?? -1 }
-                              if span_had < 0 && scrub_count >= scrub_most {
+                              span_counted = span_had >= 0 || (get(scrub_added, [span_key, 0]) ?? null) != null
+                              if !span_counted && scrub_count >= scrub_most {
                                   scrub_failed = true
                               } else if span_had < 0 || span_to > span_had {
                                   span_kind = "c"
                                   if span_had >= 0 { span_kind = string(get(scrub_spans, [span_key, 1]) ?? "c") ?? "c" }
                                   span_new, span_err = set(scrub_spans, [span_key], [span_to, span_kind])
                                   if span_err == null { scrub_spans = span_new } else { scrub_failed = true }
-                                  if span_had < 0 { scrub_count = scrub_count + 1 }
+                                  if !span_counted { scrub_count = scrub_count + 1 }
                               }
                           }
                       }
@@ -482,14 +486,15 @@ transforms:
                           span_had = -1
                           span_prior = get(scrub_spans, [span_key, 0]) ?? null
                           if span_prior != null { span_had = to_int(span_prior) ?? -1 }
-                          if span_had < 0 && scrub_count >= scrub_most {
+                          span_counted = span_had >= 0 || (get(scrub_added, [span_key, 0]) ?? null) != null
+                          if !span_counted && scrub_count >= scrub_most {
                               scrub_failed = true
                           } else if span_had < 0 || span_to > span_had {
                               span_kind = "c"
                               if span_had >= 0 { span_kind = string(get(scrub_spans, [span_key, 1]) ?? "c") ?? "c" }
                               span_new, span_err = set(scrub_spans, [span_key], [span_to, span_kind])
                               if span_err == null { scrub_spans = span_new } else { scrub_failed = true }
-                              if span_had < 0 { scrub_count = scrub_count + 1 }
+                              if !span_counted { scrub_count = scrub_count + 1 }
                           }
                       }
                   }
@@ -520,14 +525,15 @@ transforms:
                           span_had = -1
                           span_prior = get(scrub_spans, [span_key, 0]) ?? null
                           if span_prior != null { span_had = to_int(span_prior) ?? -1 }
-                          if span_had < 0 && scrub_count >= scrub_most {
+                          span_counted = span_had >= 0 || (get(scrub_added, [span_key, 0]) ?? null) != null
+                          if !span_counted && scrub_count >= scrub_most {
                               scrub_failed = true
                           } else if span_had < 0 || span_to > span_had {
                               span_kind = "c"
                               if span_had >= 0 { span_kind = string(get(scrub_spans, [span_key, 1]) ?? "c") ?? "c" }
                               span_new, span_err = set(scrub_spans, [span_key], [span_to, span_kind])
                               if span_err == null { scrub_spans = span_new } else { scrub_failed = true }
-                              if span_had < 0 { scrub_count = scrub_count + 1 }
+                              if !span_counted { scrub_count = scrub_count + 1 }
                           }
                       }
                   }
@@ -560,14 +566,15 @@ transforms:
                               span_had = -1
                               span_prior = get(scrub_spans, [span_key, 0]) ?? null
                               if span_prior != null { span_had = to_int(span_prior) ?? -1 }
-                              if span_had < 0 && scrub_count >= scrub_most {
+                              span_counted = span_had >= 0 || (get(scrub_added, [span_key, 0]) ?? null) != null
+                              if !span_counted && scrub_count >= scrub_most {
                                   scrub_failed = true
                               } else if span_had < 0 || span_to > span_had {
                                   span_kind = "c"
                                   if span_had >= 0 { span_kind = string(get(scrub_spans, [span_key, 1]) ?? "c") ?? "c" }
                                   span_new, span_err = set(scrub_spans, [span_key], [span_to, span_kind])
                                   if span_err == null { scrub_spans = span_new } else { scrub_failed = true }
-                                  if span_had < 0 { scrub_count = scrub_count + 1 }
+                                  if !span_counted { scrub_count = scrub_count + 1 }
                               }
                           }
                       }
@@ -601,14 +608,15 @@ transforms:
                               span_had = -1
                               span_prior = get(scrub_spans, [span_key, 0]) ?? null
                               if span_prior != null { span_had = to_int(span_prior) ?? -1 }
-                              if span_had < 0 && scrub_count >= scrub_most {
+                              span_counted = span_had >= 0 || (get(scrub_added, [span_key, 0]) ?? null) != null
+                              if !span_counted && scrub_count >= scrub_most {
                                   scrub_failed = true
                               } else if span_had < 0 || span_to > span_had {
                                   span_kind = "c"
                                   if span_had >= 0 { span_kind = string(get(scrub_spans, [span_key, 1]) ?? "c") ?? "c" }
                                   span_new, span_err = set(scrub_spans, [span_key], [span_to, span_kind])
                                   if span_err == null { scrub_spans = span_new } else { scrub_failed = true }
-                                  if span_had < 0 { scrub_count = scrub_count + 1 }
+                                  if !span_counted { scrub_count = scrub_count + 1 }
                               }
                           }
                       }
@@ -640,14 +648,15 @@ transforms:
                           span_had = -1
                           span_prior = get(scrub_added, [span_key, 0]) ?? null
                           if span_prior != null { span_had = to_int(span_prior) ?? -1 }
-                          if span_had < 0 && scrub_count >= scrub_most {
+                          span_counted = span_had >= 0 || (get(scrub_spans, [span_key, 0]) ?? null) != null
+                          if !span_counted && scrub_count >= scrub_most {
                               scrub_failed = true
                           } else if span_had < 0 || span_to > span_had {
                               span_kind = "c"
                               if span_had >= 0 { span_kind = string(get(scrub_added, [span_key, 1]) ?? "c") ?? "c" }
                               span_new, span_err = set(scrub_added, [span_key], [span_to, span_kind])
                               if span_err == null { scrub_added = span_new } else { scrub_failed = true }
-                              if span_had < 0 { scrub_count = scrub_count + 1 }
+                              if !span_counted { scrub_count = scrub_count + 1 }
                           }
                       }
                   }
@@ -665,14 +674,15 @@ transforms:
                           span_had = -1
                           span_prior = get(scrub_added, [span_key, 0]) ?? null
                           if span_prior != null { span_had = to_int(span_prior) ?? -1 }
-                          if span_had < 0 && scrub_count >= scrub_most {
+                          span_counted = span_had >= 0 || (get(scrub_spans, [span_key, 0]) ?? null) != null
+                          if !span_counted && scrub_count >= scrub_most {
                               scrub_failed = true
                           } else if span_had < 0 || span_to > span_had {
                               span_kind = "c"
                               if span_had >= 0 { span_kind = string(get(scrub_added, [span_key, 1]) ?? "c") ?? "c" }
                               span_new, span_err = set(scrub_added, [span_key], [span_to, span_kind])
                               if span_err == null { scrub_added = span_new } else { scrub_failed = true }
-                              if span_had < 0 { scrub_count = scrub_count + 1 }
+                              if !span_counted { scrub_count = scrub_count + 1 }
                           }
                       }
                   }
@@ -690,14 +700,15 @@ transforms:
                       span_had = -1
                       span_prior = get(scrub_spans, [span_key, 0]) ?? null
                       if span_prior != null { span_had = to_int(span_prior) ?? -1 }
-                      if span_had < 0 && scrub_count >= scrub_most {
+                      span_counted = span_had >= 0 || (get(scrub_added, [span_key, 0]) ?? null) != null
+                      if !span_counted && scrub_count >= scrub_most {
                           scrub_failed = true
                       } else if span_had < 0 || span_to > span_had {
                           span_kind = "h"
                           if span_had >= 0 { span_kind = string(get(scrub_spans, [span_key, 1]) ?? "h") ?? "h" }
                           span_new, span_err = set(scrub_spans, [span_key], [span_to, span_kind])
                           if span_err == null { scrub_spans = span_new } else { scrub_failed = true }
-                          if span_had < 0 { scrub_count = scrub_count + 1 }
+                          if !span_counted { scrub_count = scrub_count + 1 }
                       }
                   }
                   scrub_pos = scrub_pos + length(hb.string)
@@ -717,14 +728,15 @@ transforms:
                       span_had = -1
                       span_prior = get(scrub_spans, [span_key, 0]) ?? null
                       if span_prior != null { span_had = to_int(span_prior) ?? -1 }
-                      if span_had < 0 && scrub_count >= scrub_most {
+                      span_counted = span_had >= 0 || (get(scrub_added, [span_key, 0]) ?? null) != null
+                      if !span_counted && scrub_count >= scrub_most {
                           scrub_failed = true
                       } else if span_had < 0 || span_to > span_had {
                           span_kind = "h"
                           if span_had >= 0 { span_kind = string(get(scrub_spans, [span_key, 1]) ?? "h") ?? "h" }
                           span_new, span_err = set(scrub_spans, [span_key], [span_to, span_kind])
                           if span_err == null { scrub_spans = span_new } else { scrub_failed = true }
-                          if span_had < 0 { scrub_count = scrub_count + 1 }
+                          if !span_counted { scrub_count = scrub_count + 1 }
                       }
                   }
                   scrub_pos = scrub_pos + length(hb.string)
@@ -740,14 +752,15 @@ transforms:
                   span_had = -1
                   span_prior = get(scrub_spans, [span_key, 0]) ?? null
                   if span_prior != null { span_had = to_int(span_prior) ?? -1 }
-                  if span_had < 0 && scrub_count >= scrub_most {
+                  span_counted = span_had >= 0 || (get(scrub_added, [span_key, 0]) ?? null) != null
+                  if !span_counted && scrub_count >= scrub_most {
                       scrub_failed = true
                   } else if span_had < 0 || span_to > span_had {
                       span_kind = "x"
                       if span_had >= 0 { span_kind = string(get(scrub_spans, [span_key, 1]) ?? "x") ?? "x" }
                       span_new, span_err = set(scrub_spans, [span_key], [span_to, span_kind])
                       if span_err == null { scrub_spans = span_new } else { scrub_failed = true }
-                      if span_had < 0 { scrub_count = scrub_count + 1 }
+                      if !span_counted { scrub_count = scrub_count + 1 }
                   }
               }
               scrub_pos = scrub_pos + length(header.string)
@@ -762,14 +775,15 @@ transforms:
                   span_had = -1
                   span_prior = get(scrub_spans, [span_key, 0]) ?? null
                   if span_prior != null { span_had = to_int(span_prior) ?? -1 }
-                  if span_had < 0 && scrub_count >= scrub_most {
+                  span_counted = span_had >= 0 || (get(scrub_added, [span_key, 0]) ?? null) != null
+                  if !span_counted && scrub_count >= scrub_most {
                       scrub_failed = true
                   } else if span_had < 0 || span_to > span_had {
                       span_kind = "x"
                       if span_had >= 0 { span_kind = string(get(scrub_spans, [span_key, 1]) ?? "x") ?? "x" }
                       span_new, span_err = set(scrub_spans, [span_key], [span_to, span_kind])
                       if span_err == null { scrub_spans = span_new } else { scrub_failed = true }
-                      if span_had < 0 { scrub_count = scrub_count + 1 }
+                      if !span_counted { scrub_count = scrub_count + 1 }
                   }
               }
               scrub_pos = scrub_pos + length(header.string)
@@ -785,14 +799,15 @@ transforms:
                   span_had = -1
                   span_prior = get(scrub_spans, [span_key, 0]) ?? null
                   if span_prior != null { span_had = to_int(span_prior) ?? -1 }
-                  if span_had < 0 && scrub_count >= scrub_most {
+                  span_counted = span_had >= 0 || (get(scrub_added, [span_key, 0]) ?? null) != null
+                  if !span_counted && scrub_count >= scrub_most {
                       scrub_failed = true
                   } else if span_had < 0 || span_to > span_had {
                       span_kind = "x"
                       if span_had >= 0 { span_kind = string(get(scrub_spans, [span_key, 1]) ?? "x") ?? "x" }
                       span_new, span_err = set(scrub_spans, [span_key], [span_to, span_kind])
                       if span_err == null { scrub_spans = span_new } else { scrub_failed = true }
-                      if span_had < 0 { scrub_count = scrub_count + 1 }
+                      if !span_counted { scrub_count = scrub_count + 1 }
                   }
               }
               scrub_pos = scrub_pos + length(header.string)
@@ -807,14 +822,15 @@ transforms:
                   span_had = -1
                   span_prior = get(scrub_added, [span_key, 0]) ?? null
                   if span_prior != null { span_had = to_int(span_prior) ?? -1 }
-                  if span_had < 0 && scrub_count >= scrub_most {
+                  span_counted = span_had >= 0 || (get(scrub_spans, [span_key, 0]) ?? null) != null
+                  if !span_counted && scrub_count >= scrub_most {
                       scrub_failed = true
                   } else if span_had < 0 || span_to > span_had {
                       span_kind = "x"
                       if span_had >= 0 { span_kind = string(get(scrub_added, [span_key, 1]) ?? "x") ?? "x" }
                       span_new, span_err = set(scrub_added, [span_key], [span_to, span_kind])
                       if span_err == null { scrub_added = span_new } else { scrub_failed = true }
-                      if span_had < 0 { scrub_count = scrub_count + 1 }
+                      if !span_counted { scrub_count = scrub_count + 1 }
                   }
               }
               scrub_pos = scrub_pos + length(header.string)
@@ -834,14 +850,15 @@ transforms:
                       span_had = -1
                       span_prior = get(scrub_spans, [span_key, 0]) ?? null
                       if span_prior != null { span_had = to_int(span_prior) ?? -1 }
-                      if span_had < 0 && scrub_count >= scrub_most {
+                      span_counted = span_had >= 0 || (get(scrub_added, [span_key, 0]) ?? null) != null
+                      if !span_counted && scrub_count >= scrub_most {
                           scrub_failed = true
                       } else if span_had < 0 || span_to > span_had {
                           span_kind = "a"
                           if span_had >= 0 { span_kind = string(get(scrub_spans, [span_key, 1]) ?? "a") ?? "a" }
                           span_new, span_err = set(scrub_spans, [span_key], [span_to, span_kind])
                           if span_err == null { scrub_spans = span_new } else { scrub_failed = true }
-                          if span_had < 0 { scrub_count = scrub_count + 1 }
+                          if !span_counted { scrub_count = scrub_count + 1 }
                       }
                   }
               }
@@ -862,14 +879,15 @@ transforms:
                       span_had = -1
                       span_prior = get(scrub_spans, [span_key, 0]) ?? null
                       if span_prior != null { span_had = to_int(span_prior) ?? -1 }
-                      if span_had < 0 && scrub_count >= scrub_most {
+                      span_counted = span_had >= 0 || (get(scrub_added, [span_key, 0]) ?? null) != null
+                      if !span_counted && scrub_count >= scrub_most {
                           scrub_failed = true
                       } else if span_had < 0 || span_to > span_had {
                           span_kind = "a"
                           if span_had >= 0 { span_kind = string(get(scrub_spans, [span_key, 1]) ?? "a") ?? "a" }
                           span_new, span_err = set(scrub_spans, [span_key], [span_to, span_kind])
                           if span_err == null { scrub_spans = span_new } else { scrub_failed = true }
-                          if span_had < 0 { scrub_count = scrub_count + 1 }
+                          if !span_counted { scrub_count = scrub_count + 1 }
                       }
                   }
               }
@@ -890,14 +908,15 @@ transforms:
                       span_had = -1
                       span_prior = get(scrub_spans, [span_key, 0]) ?? null
                       if span_prior != null { span_had = to_int(span_prior) ?? -1 }
-                      if span_had < 0 && scrub_count >= scrub_most {
+                      span_counted = span_had >= 0 || (get(scrub_added, [span_key, 0]) ?? null) != null
+                      if !span_counted && scrub_count >= scrub_most {
                           scrub_failed = true
                       } else if span_had < 0 || span_to > span_had {
                           span_kind = "a"
                           if span_had >= 0 { span_kind = string(get(scrub_spans, [span_key, 1]) ?? "a") ?? "a" }
                           span_new, span_err = set(scrub_spans, [span_key], [span_to, span_kind])
                           if span_err == null { scrub_spans = span_new } else { scrub_failed = true }
-                          if span_had < 0 { scrub_count = scrub_count + 1 }
+                          if !span_counted { scrub_count = scrub_count + 1 }
                       }
                   }
               }
@@ -918,14 +937,15 @@ transforms:
                       span_had = -1
                       span_prior = get(scrub_spans, [span_key, 0]) ?? null
                       if span_prior != null { span_had = to_int(span_prior) ?? -1 }
-                      if span_had < 0 && scrub_count >= scrub_most {
+                      span_counted = span_had >= 0 || (get(scrub_added, [span_key, 0]) ?? null) != null
+                      if !span_counted && scrub_count >= scrub_most {
                           scrub_failed = true
                       } else if span_had < 0 || span_to > span_had {
                           span_kind = "a"
                           if span_had >= 0 { span_kind = string(get(scrub_spans, [span_key, 1]) ?? "a") ?? "a" }
                           span_new, span_err = set(scrub_spans, [span_key], [span_to, span_kind])
                           if span_err == null { scrub_spans = span_new } else { scrub_failed = true }
-                          if span_had < 0 { scrub_count = scrub_count + 1 }
+                          if !span_counted { scrub_count = scrub_count + 1 }
                       }
                   }
               }
@@ -947,14 +967,15 @@ transforms:
                       span_had = -1
                       span_prior = get(scrub_spans, [span_key, 0]) ?? null
                       if span_prior != null { span_had = to_int(span_prior) ?? -1 }
-                      if span_had < 0 && scrub_count >= scrub_most {
+                      span_counted = span_had >= 0 || (get(scrub_added, [span_key, 0]) ?? null) != null
+                      if !span_counted && scrub_count >= scrub_most {
                           scrub_failed = true
                       } else if span_had < 0 || span_to > span_had {
                           span_kind = "a"
                           if span_had >= 0 { span_kind = string(get(scrub_spans, [span_key, 1]) ?? "a") ?? "a" }
                           span_new, span_err = set(scrub_spans, [span_key], [span_to, span_kind])
                           if span_err == null { scrub_spans = span_new } else { scrub_failed = true }
-                          if span_had < 0 { scrub_count = scrub_count + 1 }
+                          if !span_counted { scrub_count = scrub_count + 1 }
                       }
                   }
               }
@@ -975,14 +996,15 @@ transforms:
                       span_had = -1
                       span_prior = get(scrub_added, [span_key, 0]) ?? null
                       if span_prior != null { span_had = to_int(span_prior) ?? -1 }
-                      if span_had < 0 && scrub_count >= scrub_most {
+                      span_counted = span_had >= 0 || (get(scrub_spans, [span_key, 0]) ?? null) != null
+                      if !span_counted && scrub_count >= scrub_most {
                           scrub_failed = true
                       } else if span_had < 0 || span_to > span_had {
                           span_kind = "a"
                           if span_had >= 0 { span_kind = string(get(scrub_added, [span_key, 1]) ?? "a") ?? "a" }
                           span_new, span_err = set(scrub_added, [span_key], [span_to, span_kind])
                           if span_err == null { scrub_added = span_new } else { scrub_failed = true }
-                          if span_had < 0 { scrub_count = scrub_count + 1 }
+                          if !span_counted { scrub_count = scrub_count + 1 }
                       }
                   }
               }
@@ -1000,14 +1022,15 @@ transforms:
                       span_had = -1
                       span_prior = get(scrub_spans, [span_key, 0]) ?? null
                       if span_prior != null { span_had = to_int(span_prior) ?? -1 }
-                      if span_had < 0 && scrub_count >= scrub_most {
+                      span_counted = span_had >= 0 || (get(scrub_added, [span_key, 0]) ?? null) != null
+                      if !span_counted && scrub_count >= scrub_most {
                           scrub_failed = true
                       } else if span_had < 0 || span_to > span_had {
                           span_kind = "q"
                           if span_had >= 0 { span_kind = string(get(scrub_spans, [span_key, 1]) ?? "q") ?? "q" }
                           span_new, span_err = set(scrub_spans, [span_key], [span_to, span_kind])
                           if span_err == null { scrub_spans = span_new } else { scrub_failed = true }
-                          if span_had < 0 { scrub_count = scrub_count + 1 }
+                          if !span_counted { scrub_count = scrub_count + 1 }
                       }
                   }
               }
@@ -1025,14 +1048,15 @@ transforms:
                       span_had = -1
                       span_prior = get(scrub_added, [span_key, 0]) ?? null
                       if span_prior != null { span_had = to_int(span_prior) ?? -1 }
-                      if span_had < 0 && scrub_count >= scrub_most {
+                      span_counted = span_had >= 0 || (get(scrub_spans, [span_key, 0]) ?? null) != null
+                      if !span_counted && scrub_count >= scrub_most {
                           scrub_failed = true
                       } else if span_had < 0 || span_to > span_had {
                           span_kind = "q"
                           if span_had >= 0 { span_kind = string(get(scrub_added, [span_key, 1]) ?? "q") ?? "q" }
                           span_new, span_err = set(scrub_added, [span_key], [span_to, span_kind])
                           if span_err == null { scrub_added = span_new } else { scrub_failed = true }
-                          if span_had < 0 { scrub_count = scrub_count + 1 }
+                          if !span_counted { scrub_count = scrub_count + 1 }
                       }
                   }
               }
@@ -1050,14 +1074,15 @@ transforms:
                       span_had = -1
                       span_prior = get(scrub_spans, [span_key, 0]) ?? null
                       if span_prior != null { span_had = to_int(span_prior) ?? -1 }
-                      if span_had < 0 && scrub_count >= scrub_most {
+                      span_counted = span_had >= 0 || (get(scrub_added, [span_key, 0]) ?? null) != null
+                      if !span_counted && scrub_count >= scrub_most {
                           scrub_failed = true
                       } else if span_had < 0 || span_to > span_had {
                           span_kind = "b"
                           if span_had >= 0 { span_kind = string(get(scrub_spans, [span_key, 1]) ?? "b") ?? "b" }
                           span_new, span_err = set(scrub_spans, [span_key], [span_to, span_kind])
                           if span_err == null { scrub_spans = span_new } else { scrub_failed = true }
-                          if span_had < 0 { scrub_count = scrub_count + 1 }
+                          if !span_counted { scrub_count = scrub_count + 1 }
                       }
                   }
               }
@@ -1075,14 +1100,15 @@ transforms:
                       span_had = -1
                       span_prior = get(scrub_spans, [span_key, 0]) ?? null
                       if span_prior != null { span_had = to_int(span_prior) ?? -1 }
-                      if span_had < 0 && scrub_count >= scrub_most {
+                      span_counted = span_had >= 0 || (get(scrub_added, [span_key, 0]) ?? null) != null
+                      if !span_counted && scrub_count >= scrub_most {
                           scrub_failed = true
                       } else if span_had < 0 || span_to > span_had {
                           span_kind = "b"
                           if span_had >= 0 { span_kind = string(get(scrub_spans, [span_key, 1]) ?? "b") ?? "b" }
                           span_new, span_err = set(scrub_spans, [span_key], [span_to, span_kind])
                           if span_err == null { scrub_spans = span_new } else { scrub_failed = true }
-                          if span_had < 0 { scrub_count = scrub_count + 1 }
+                          if !span_counted { scrub_count = scrub_count + 1 }
                       }
                   }
               }
@@ -1100,14 +1126,15 @@ transforms:
                       span_had = -1
                       span_prior = get(scrub_spans, [span_key, 0]) ?? null
                       if span_prior != null { span_had = to_int(span_prior) ?? -1 }
-                      if span_had < 0 && scrub_count >= scrub_most {
+                      span_counted = span_had >= 0 || (get(scrub_added, [span_key, 0]) ?? null) != null
+                      if !span_counted && scrub_count >= scrub_most {
                           scrub_failed = true
                       } else if span_had < 0 || span_to > span_had {
                           span_kind = "b"
                           if span_had >= 0 { span_kind = string(get(scrub_spans, [span_key, 1]) ?? "b") ?? "b" }
                           span_new, span_err = set(scrub_spans, [span_key], [span_to, span_kind])
                           if span_err == null { scrub_spans = span_new } else { scrub_failed = true }
-                          if span_had < 0 { scrub_count = scrub_count + 1 }
+                          if !span_counted { scrub_count = scrub_count + 1 }
                       }
                   }
               }
@@ -1125,14 +1152,15 @@ transforms:
                       span_had = -1
                       span_prior = get(scrub_spans, [span_key, 0]) ?? null
                       if span_prior != null { span_had = to_int(span_prior) ?? -1 }
-                      if span_had < 0 && scrub_count >= scrub_most {
+                      span_counted = span_had >= 0 || (get(scrub_added, [span_key, 0]) ?? null) != null
+                      if !span_counted && scrub_count >= scrub_most {
                           scrub_failed = true
                       } else if span_had < 0 || span_to > span_had {
                           span_kind = "b"
                           if span_had >= 0 { span_kind = string(get(scrub_spans, [span_key, 1]) ?? "b") ?? "b" }
                           span_new, span_err = set(scrub_spans, [span_key], [span_to, span_kind])
                           if span_err == null { scrub_spans = span_new } else { scrub_failed = true }
-                          if span_had < 0 { scrub_count = scrub_count + 1 }
+                          if !span_counted { scrub_count = scrub_count + 1 }
                       }
                   }
               }
@@ -1150,14 +1178,15 @@ transforms:
                       span_had = -1
                       span_prior = get(scrub_added, [span_key, 0]) ?? null
                       if span_prior != null { span_had = to_int(span_prior) ?? -1 }
-                      if span_had < 0 && scrub_count >= scrub_most {
+                      span_counted = span_had >= 0 || (get(scrub_spans, [span_key, 0]) ?? null) != null
+                      if !span_counted && scrub_count >= scrub_most {
                           scrub_failed = true
                       } else if span_had < 0 || span_to > span_had {
                           span_kind = "b"
                           if span_had >= 0 { span_kind = string(get(scrub_added, [span_key, 1]) ?? "b") ?? "b" }
                           span_new, span_err = set(scrub_added, [span_key], [span_to, span_kind])
                           if span_err == null { scrub_added = span_new } else { scrub_failed = true }
-                          if span_had < 0 { scrub_count = scrub_count + 1 }
+                          if !span_counted { scrub_count = scrub_count + 1 }
                       }
                   }
               }
@@ -1187,14 +1216,15 @@ transforms:
                       span_had = -1
                       span_prior = get(scrub_spans, [span_key, 0]) ?? null
                       if span_prior != null { span_had = to_int(span_prior) ?? -1 }
-                      if span_had < 0 && scrub_count >= scrub_most {
+                      span_counted = span_had >= 0 || (get(scrub_added, [span_key, 0]) ?? null) != null
+                      if !span_counted && scrub_count >= scrub_most {
                           scrub_failed = true
                       } else if span_had < 0 || span_to > span_had {
                           span_kind = kind
                           if span_had >= 0 { span_kind = string(get(scrub_spans, [span_key, 1]) ?? kind) ?? kind }
                           span_new, span_err = set(scrub_spans, [span_key], [span_to, span_kind])
                           if span_err == null { scrub_spans = span_new } else { scrub_failed = true }
-                          if span_had < 0 { scrub_count = scrub_count + 1 }
+                          if !span_counted { scrub_count = scrub_count + 1 }
                       }
                   }
               }
@@ -1213,14 +1243,15 @@ transforms:
                       span_had = -1
                       span_prior = get(scrub_spans, [span_key, 0]) ?? null
                       if span_prior != null { span_had = to_int(span_prior) ?? -1 }
-                      if span_had < 0 && scrub_count >= scrub_most {
+                      span_counted = span_had >= 0 || (get(scrub_added, [span_key, 0]) ?? null) != null
+                      if !span_counted && scrub_count >= scrub_most {
                           scrub_failed = true
                       } else if span_had < 0 || span_to > span_had {
                           span_kind = "m"
                           if span_had >= 0 { span_kind = string(get(scrub_spans, [span_key, 1]) ?? "m") ?? "m" }
                           span_new, span_err = set(scrub_spans, [span_key], [span_to, span_kind])
                           if span_err == null { scrub_spans = span_new } else { scrub_failed = true }
-                          if span_had < 0 { scrub_count = scrub_count + 1 }
+                          if !span_counted { scrub_count = scrub_count + 1 }
                       }
                   }
               }
@@ -1239,14 +1270,15 @@ transforms:
                       span_had = -1
                       span_prior = get(scrub_spans, [span_key, 0]) ?? null
                       if span_prior != null { span_had = to_int(span_prior) ?? -1 }
-                      if span_had < 0 && scrub_count >= scrub_most {
+                      span_counted = span_had >= 0 || (get(scrub_added, [span_key, 0]) ?? null) != null
+                      if !span_counted && scrub_count >= scrub_most {
                           scrub_failed = true
                       } else if span_had < 0 || span_to > span_had {
                           span_kind = "m"
                           if span_had >= 0 { span_kind = string(get(scrub_spans, [span_key, 1]) ?? "m") ?? "m" }
                           span_new, span_err = set(scrub_spans, [span_key], [span_to, span_kind])
                           if span_err == null { scrub_spans = span_new } else { scrub_failed = true }
-                          if span_had < 0 { scrub_count = scrub_count + 1 }
+                          if !span_counted { scrub_count = scrub_count + 1 }
                       }
                   }
               }
@@ -1325,14 +1357,15 @@ transforms:
                       span_had = -1
                       span_prior = get(scrub_spans, [span_key, 0]) ?? null
                       if span_prior != null { span_had = to_int(span_prior) ?? -1 }
-                      if span_had < 0 && scrub_count >= scrub_most {
+                      span_counted = span_had >= 0 || (get(scrub_added, [span_key, 0]) ?? null) != null
+                      if !span_counted && scrub_count >= scrub_most {
                           scrub_failed = true
                       } else if span_had < 0 || armor_to > span_had {
                           span_kind = "p"
                           if span_had >= 0 { span_kind = string(get(scrub_spans, [span_key, 1]) ?? "p") ?? "p" }
                           span_new, span_err = set(scrub_spans, [span_key], [armor_to, span_kind])
                           if span_err == null { scrub_spans = span_new } else { scrub_failed = true }
-                          if span_had < 0 { scrub_count = scrub_count + 1 }
+                          if !span_counted { scrub_count = scrub_count + 1 }
                       }
                   }
               }
@@ -1373,14 +1406,15 @@ transforms:
                       span_had = -1
                       span_prior = get(scrub_spans, [span_key, 0]) ?? null
                       if span_prior != null { span_had = to_int(span_prior) ?? -1 }
-                      if span_had < 0 && scrub_count >= scrub_most {
+                      span_counted = span_had >= 0 || (get(scrub_added, [span_key, 0]) ?? null) != null
+                      if !span_counted && scrub_count >= scrub_most {
                           scrub_failed = true
                       } else if span_had < 0 || armor_to > span_had {
                           span_kind = "p"
                           if span_had >= 0 { span_kind = string(get(scrub_spans, [span_key, 1]) ?? "p") ?? "p" }
                           span_new, span_err = set(scrub_spans, [span_key], [armor_to, span_kind])
                           if span_err == null { scrub_spans = span_new } else { scrub_failed = true }
-                          if span_had < 0 { scrub_count = scrub_count + 1 }
+                          if !span_counted { scrub_count = scrub_count + 1 }
                       }
                   }
               }

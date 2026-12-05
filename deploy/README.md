@@ -2801,30 +2801,33 @@ The box is the one place every writer passes, so `ai_scrub` carries the rule too
   `VECTOR_BIN`, `HARNESS_WHEEL` and `HARNESS_PYTHON` set (`--help`). Move its pin with the fleet's
   harness roll; the daily dependency scan reads the pin against PyPI's newest release, and a pin
   behind it is a Low finding on the scan's issue (basecradle-router#578), since it sat two releases
-  behind with nothing to say so.
-  **The box and the print site take every text harness 0.225.0 takes** (basecradle-router#578).
-  That release reads on past a gap in five places, and each one is a reading here: past the gap
-  after a credential name's `=`, a scheme word or an inner name's `=`, a value opens at anything
-  but the text's end, a run of `,` and `}` included; each literal rule (`x-api-key`, `api[-_]?key=`,
-  the query parameters) reads a gap after its label and the quote its value opens with, reads on
-  past a scheme word's gap inside its run, and reads a label of its own past its gap; a
-  credential's value whose first word ends with a quote open at a record break goes on to that
-  quote's close, across up to 99 breaks, unless the close sits inside a word (`That's`); and inside
-  a bearer token's word a quote opens, a JSON-escaped piece goes to the escaped quote that closes
-  it before a word's end, blanks included (basecradle-harness#1058). Reading on is not monotone: a
-  longer value can close a quote a later name's value needed. So the box reads in two passes. The
-  first merges the rules' own spans exactly as before; the second merges the added readings' spans
-  with them, holds every first-pass span whole, and re-reads only a span that is new or grown. A
-  text therefore never keeps a character `main` took, which the differential checks against the
-  base commit on every pull request. The print site adds the same readings as a third reading in
-  place, merged with its two, and `wake-runner`'s `jq` fallback adds that third reading on the raw
-  reply alone: 40,000 assignments in one reply take 1.4 to 2.2 seconds more than before (31.7 to
-  37.3 against 30.1 to 35.1, measured side by side on a loaded laptop), under the stream's 60. `tests/scrub_compare.py` (standard library only) reads two configs over a server's
-  own journal as counts
-  (`journalctl -o json | python3 -I tests/scrub_compare.py counts OLD.yaml NEW.yaml`):
-  records read, records the two write differently, records whose candidate output holds eight
-  characters `main`'s redacted, and records whose message `main` leaves JSON and the candidate does
-  not; `--where` adds each counted record's position, never its text.
+  behind with nothing to say so. `tests/scrub_compare.py` (standard library only) reads two configs
+  over a server's own journal as counts (`journalctl -o json | python3 -I tests/scrub_compare.py
+  counts OLD.yaml NEW.yaml`): records read, records the two write differently, records whose
+  candidate output holds eight characters `main`'s redacted, and records whose message `main` leaves
+  JSON and the candidate does not; `--where` adds each counted record's position, never its text.
+  **The box and the print site take every text harness 0.225.0 takes** (basecradle-router#578): the
+  box every text its `scrub` takes, the print site, which reads credential-named assignments alone,
+  every text its `redact_credentials` takes. That release reads on in four ways, and each one is a
+  reading of the box's: past the gap after a credential name's `=`, a scheme word or
+  an inner name's `=`, a value opens at anything but the text's end, a run of `,` and `}` included;
+  each literal rule (`x-api-key`, `api[-_]?key=`, the query parameters) reads a gap after its label
+  and the quote its value opens with, reads on past a scheme word's gap inside its run, and reads a
+  label of its own past its gap; a credential's value whose first word ends with a quote open at a
+  record break goes on to that quote's close, across up to 99 breaks, unless the close sits inside a
+  word (`That's`); and inside a bearer token's word a quote opens, a JSON-escaped piece goes to the
+  escaped quote that closes it before a word's end, blanks included (basecradle-harness#1058).
+  Reading on is not monotone: a longer value can close a quote a later name's value needed. So the
+  box reads in two passes. The first merges the rules' own spans exactly as before; the second
+  merges the added readings' spans with them, holds every first-pass span whole, and re-reads only a
+  span that is new or grown. A text therefore never keeps a character `main` took, which the
+  differential checks against the base commit on every pull request. The print site adds the first,
+  the one its rule makes (a credential value past a gap), as a third reading in place, merged with
+  its two; the quoted value across lines and the literal and bearer readings are the box's alone, as
+  the harness's `redact_credentials` makes none of them. `wake-runner`'s `jq` fallback adds that
+  third reading on the raw reply alone: 40,000 assignments in one reply take 1.4 to 2.2 seconds more
+  than before (31.7 to 37.3 against 30.1 to 35.1, measured side by side on a loaded laptop), under
+  the stream's 60.
 - **The fleet's scrub is one block, copied by bytes** (basecradle-router#516). Pass 1 reads only
   `.message` and the parameter lines just above it, and leaves the scrubbed message in `msg`, so
   every host that runs it (these three, the NOC's `noc_scrub`, the web hosts' `web_scrub`) carries

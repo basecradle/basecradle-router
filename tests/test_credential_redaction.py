@@ -996,13 +996,18 @@ _UNDER_AN_OPEN_QUOTE = [
 def _the_pass_alone(patch: pytest.MonkeyPatch, *, pieces: bool) -> None:
     """Make the redaction read only one pass: with the piece, or ``main``'s (``pieces``). The pass
     past every gap (#578) is read in neither."""
-    hidden = logfmt._hidden
+    hidden, marked = logfmt._hidden, logfmt._marked
     patch.setattr(
         logfmt,
         "_hidden",
-        lambda text, own, *, pieces=True, wide=False, keep=pieces: (
-            hidden(text, own, pieces=pieces) if pieces == keep and not wide else []
+        lambda text, own, *, pieces=True, keep=pieces: (
+            hidden(text, own, pieces=pieces) if pieces == keep else []
         ),
+    )
+    patch.setattr(
+        logfmt,
+        "_marked",
+        lambda text, *, wide=False, **reading: iter(()) if wide else marked(text, **reading),
     )
 
 

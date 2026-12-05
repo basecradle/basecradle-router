@@ -682,8 +682,8 @@ def _read_twice(text: str) -> str:
     (``DB_PASSWORD=<TAB>}…``, ``A_TOKEN=Bearer ,eyJ…``). Widened in place, the passes' value past a
     gap could take a later name inside its quote as text and that name's value shipped
     (``A_TOKEN= ,'B_TOKEN=' K9…``); beside them, the union keeps every character the two passes
-    took. It is one reading, with no
-    first reading and no window read farther, so it costs a reading of the text, not a pass.
+    took. It is one reading, with no first reading and no window read farther, so it costs a
+    reading of the text, not a pass.
     """
     own = REDACTED_VALUE if OWN in text else OWN
     spans = heapq.merge(

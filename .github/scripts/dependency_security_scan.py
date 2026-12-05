@@ -37,6 +37,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 import urllib.request
 from collections import Counter
 from collections.abc import Callable, Iterable
@@ -87,7 +88,11 @@ GHSA_SEVERITIES = frozenset({"critical", "high", "moderate", "low"})
 HARNESS_PIN_FILE = "tests/scrub_differential.py"
 HARNESS_PIN = re.compile(r'^HARNESS_VERSION = "([^"\n]+)"$', re.MULTILINE)
 HARNESS_PACKAGE = "basecradle-harness"
-HARNESS_RELEASES = f"https://pypi.org/pypi/{HARNESS_PACKAGE}/json"
+# PyPI's Index API (PEP 691, with PEP 700's `versions`): the JSON API's `releases` key, which
+# would serve the same, is deprecated in its favour (docs.pypi.org/api/json).
+HARNESS_INDEX = f"https://pypi.org/simple/{HARNESS_PACKAGE}/"
+HARNESS_INDEX_TYPE = "application/vnd.pypi.simple.v1+json"
+HARNESS_DISTRIBUTION = HARNESS_PACKAGE.replace("-", "_")
 STALE_PIN_SEVERITY = "low"
 
 # A final release: numbers and dots alone. A pre-release, a development or a local version is
@@ -323,8 +328,9 @@ TITLE_LIMIT = 200
 # basecradle-python's, held here so the templates and this file both stay readable.
 HARNESS_PIN_NEXT = (
     "A pinned harness behind PyPI's newest release is moved on its own branch: "
-    "`HARNESS_VERSION` and `HARNESS_WHEEL_SHA256` in `tests/scrub_differential.py`, the "
-    "checksum read from that release's wheel on PyPI, then the differential run against it "
+    "`HARNESS_VERSION` and `HARNESS_WHEEL_SHA256` in `tests/scrub_differential.py` and in "
+    "`.github/workflows/ci.yml` (*Fetch the Harness's Scrub*), the checksum read from that "
+    "release's wheel on PyPI, then the differential run against it "
     "(`uv run python tests/scrub_differential.py`) until the box's scrub and the print site "
     "take every text that release's scrub takes."
 )
@@ -539,15 +545,15 @@ class DependencySecurityScan:
 
 - **Where:** `uv.lock`, and the differential's pinned harness, at `{self._sha}` (`{self._ref}`).
 - **When:** scanned {self._when()}, by the scheduled scan and not by a session: {self._run_url}
-- **Actor:** none. These are public upstream disclosures, not events on our systems.
-- **Class:** a dependency advisory.
+- **Actor:** none. These are public upstream disclosures and releases, not events on our systems.
+- **Class:** {self._class()}.
 - **Contained So Far:** nothing. Nobody has read these against the router yet.
 
 {table}
 {self._carried_note(carried)}
 ## What Happens Next
 
-{ADVISORIES_NEXT}{self._pin_next()}
+{self._next()}
 
 ## How This Was Routed
 
@@ -556,10 +562,21 @@ class DependencySecurityScan:
 {_marker({"advisories": current})}
 """
 
-    def _pin_next(self) -> str:
-        if any(a.ecosystem == "harness-pin" for a in self.advisories):
-            return f"\n\n{HARNESS_PIN_NEXT}"
-        return ""
+    # A pinned harness behind its newest release (#578) rides this issue, but it is no advisory
+    # against anything `main` resolves, so the text names each kind of finding for what it is.
+    def _kinds(self) -> tuple[list[Advisory], list[Advisory]]:
+        pins = [a for a in self.advisories if a.ecosystem == "harness-pin"]
+        return [a for a in self.advisories if a.ecosystem != "harness-pin"], pins
+
+    def _class(self) -> str:
+        advisories, pins = self._kinds()
+        kinds = ["a dependency advisory"] if advisories or not pins else []
+        return "; ".join(kinds + (["a pinned harness behind its newest release"] if pins else []))
+
+    def _next(self) -> str:
+        advisories, pins = self._kinds()
+        texts = [ADVISORIES_NEXT] if advisories or not pins else []
+        return "\n\n".join(texts + ([HARNESS_PIN_NEXT] if pins else []))
 
     def _headline(self, carried: dict[str, str]) -> str:
         if not self.advisories and carried:
@@ -568,10 +585,17 @@ class DependencySecurityScan:
             )
         if not self.advisories:
             return "The daily scan of `main` finds no advisory now. Close this issue by hand."
-        return (
-            f"The daily scan of `main` found **{_count_of(self.advisories)}** against what "
-            f"`main` resolves: {_tally(self.advisories)}."
+        advisories, pins = self._kinds()
+        behind = (
+            "The differential's pinned harness is behind PyPI's newest release." if pins else ""
         )
+        if not advisories:
+            return behind
+        found = (
+            f"The daily scan of `main` found **{_count_of(advisories)}** against what "
+            f"`main` resolves: {_tally(advisories)}."
+        )
+        return f"{found} {behind}".rstrip()
 
     def _routing(self) -> str:
         if not self.advisories:
@@ -747,31 +771,61 @@ def scan_pypi(root: Path) -> list[Advisory]:
 
 
 def _release(version: str) -> tuple[int, ...] | None:
-    """A final release's numbers, to compare by; ``None`` for any other version."""
+    """A final release's numbers, to compare by, trailing zeros dropped as PEP 440 drops them
+    (`0.225` is `0.225.0`); ``None`` for any other version."""
     if not FINAL_RELEASE.fullmatch(version):
         return None
-    return tuple(int(part) for part in version.split("."))
+    numbers = [int(part) for part in version.split(".")]
+    while len(numbers) > 1 and numbers[-1] == 0:
+        numbers.pop()
+    return tuple(numbers)
 
 
-def stale_pin(pinned: str, releases: Any) -> Advisory | None:
-    """The finding when ``pinned`` is behind the newest final release in ``releases`` (PyPI's
-    JSON ``releases``: each version's files); ``None`` when it is not. A release whose every
-    file is yanked, or that has none, is no release."""
+def _file_version(filename: Any) -> str | None:
+    """The version a distribution file of the harness carries in its name: a wheel's second
+    field, an sdist's tail after the project's name."""
+    if not isinstance(filename, str):
+        return None
+    if filename.endswith(".whl"):
+        fields = filename[: -len(".whl")].split("-")
+        return fields[1] if len(fields) >= 5 else None
+    for suffix in (".tar.gz", ".zip"):
+        if filename.endswith(suffix):
+            stem = filename[: -len(suffix)]
+            for name in (HARNESS_DISTRIBUTION, HARNESS_PACKAGE):
+                if stem.startswith(f"{name}-"):
+                    return stem[len(name) + 1 :]
+    return None
+
+
+def stale_pin(pinned: str, index: Any) -> Advisory | None:
+    """The finding when ``pinned`` is behind the newest final release in ``index`` (PyPI's Index
+    API JSON for the harness: its ``versions`` and its ``files``); ``None`` when it is not. A
+    version with no file, or whose every file is yanked, is no release.
+
+    The finding is keyed on the pin, never on the newest release: a release published while the
+    pin stays behind is the same finding, never a new one beside a resolved one."""
     pin = _release(pinned)
     if pin is None:
         raise ScanError(f"the pinned harness {pinned!r} is no final release")
-    if not isinstance(releases, dict):
-        raise ScanError("PyPI's answer holds no releases")
+    versions = index.get("versions") if isinstance(index, dict) else None
+    files = index.get("files") if isinstance(index, dict) else None
+    if not isinstance(versions, list) or not isinstance(files, list):
+        raise ScanError("PyPI's index holds no versions and files for the harness")
+    served = {
+        _file_version(f.get("filename"))
+        for f in files
+        if isinstance(f, dict) and not f.get("yanked")
+    }
     offered = [
         (numbers, version)
-        for version, files in releases.items()
+        for version in versions
         if isinstance(version, str)
+        and version in served
         and (numbers := _release(version)) is not None
-        and isinstance(files, list)
-        and any(isinstance(f, dict) and not f.get("yanked") for f in files)
     ]
     if not offered:
-        raise ScanError("PyPI's answer holds no final release")
+        raise ScanError("PyPI's index holds no final release of the harness")
     newest, version = max(offered)
     if newest <= pin:
         return None
@@ -779,7 +833,7 @@ def stale_pin(pinned: str, releases: Any) -> Advisory | None:
         ecosystem="harness-pin",
         package=HARNESS_PACKAGE,
         affected=pinned,
-        id=f"behind-{version}",
+        id=f"pin-{pinned}",
         severity=STALE_PIN_SEVERITY,
         title=(
             f"The differential's pinned harness is {pinned}; PyPI's newest release is {version}"
@@ -788,19 +842,35 @@ def stale_pin(pinned: str, releases: Any) -> Advisory | None:
     )
 
 
-def _harness_releases() -> Any:
-    request = urllib.request.Request(HARNESS_RELEASES, headers={"Accept": "application/json"})
+def _fetch_index() -> Any:
+    request = urllib.request.Request(HARNESS_INDEX, headers={"Accept": HARNESS_INDEX_TYPE})
     with urllib.request.urlopen(request, timeout=60) as response:
-        return json.load(response).get("releases")
+        return json.load(response)
 
 
-def scan_harness_pin(root: Path, releases: Callable[[], Any] = _harness_releases) -> list[Advisory]:
+def harness_index(
+    fetch: Callable[[], Any] = _fetch_index,
+    sleep: Callable[[float], None] = time.sleep,
+    attempts: int = 3,
+) -> Any:
+    """PyPI's index for the harness, asked again after a failure, 10 and then 20 seconds on: one
+    brief error at PyPI would otherwise reach no verdict, withhold the heartbeat and file the scan
+    as broken with nothing wrong in `main`. The last failure is raised."""
+    for attempt in range(attempts - 1):
+        try:
+            return fetch()
+        except (OSError, ValueError):
+            sleep(10 * 2**attempt)
+    return fetch()
+
+
+def scan_harness_pin(root: Path, index: Callable[[], Any] = harness_index) -> list[Advisory]:
     """The differential's pinned harness against PyPI's newest final release (#578). A pin
     that cannot be read, or an answer that cannot be, reaches no verdict."""
     found = HARNESS_PIN.findall((root / HARNESS_PIN_FILE).read_text())
     if len(found) != 1:
         raise ScanError(f"{HARNESS_PIN_FILE} pins the harness {len(found)} times, not once")
-    finding = stale_pin(found[0], releases())
+    finding = stale_pin(found[0], index())
     return [finding] if finding else []
 
 

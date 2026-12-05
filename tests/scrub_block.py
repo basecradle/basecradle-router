@@ -648,27 +648,31 @@ _I = "      "  # the transform's own indent in the host file
 
 def _add(indent: str, start: str, end: str, kind: str, into: str = "scrub_spans") -> str:
     """The statements that record one span in the map `into`, at `indent`: a start keeps its first
-    rule and its longest end, and past `scrub_most` spans nothing more is recorded and the pass has
+    rule and its longest end, and past `scrub_most` starts nothing more is recorded and the pass has
     failed. A start already recorded is never refused: two readings of one rule (#561) record one
     span there, which counts once. The rules' own readings record into `scrub_spans`; the readings
-    the second pass adds (`_SECOND`), into `scrub_added`."""
+    the second pass adds (`_SECOND`), into `scrub_added`. A start counts once across both maps
+    (#578's review): an added reading records most of its spans where a rule's own reading already
+    has one, and counted twice, a line of 513 assignments would have failed whole."""
+    other = "scrub_added" if into == "scrub_spans" else "scrub_spans"
     lines = [
         f'span_key = slice("000000000" + to_string({start}), -9) ?? ""',
         "span_had = -1",
-        "span_prior = get(scrub_spans, [span_key, 0]) ?? null",
+        f"span_prior = get({into}, [span_key, 0]) ?? null",
         "if span_prior != null { span_had = to_int(span_prior) ?? -1 }",
-        "if span_had < 0 && scrub_count >= scrub_most {",
+        f"span_counted = span_had >= 0 || (get({other}, [span_key, 0]) ?? null) != null",
+        "if !span_counted && scrub_count >= scrub_most {",
         "    scrub_failed = true",
         f"}} else if span_had < 0 || {end} > span_had {{",
         f'    span_kind = "{kind}"',
-        "    if span_had >= 0 { span_kind = string(get(scrub_spans, [span_key, 1]) ?? "
+        f"    if span_had >= 0 {{ span_kind = string(get({into}, [span_key, 1]) ?? "
         f'"{kind}") ?? "{kind}" }}',
-        f"    span_new, span_err = set(scrub_spans, [span_key], [{end}, span_kind])",
-        "    if span_err == null { scrub_spans = span_new } else { scrub_failed = true }",
-        "    if span_had < 0 { scrub_count = scrub_count + 1 }",
+        f"    span_new, span_err = set({into}, [span_key], [{end}, span_kind])",
+        f"    if span_err == null {{ {into} = span_new }} else {{ scrub_failed = true }}",
+        "    if !span_counted { scrub_count = scrub_count + 1 }",
         "}",
     ]
-    return "".join(f"{indent}{line}\n" for line in lines).replace("scrub_spans", into)
+    return "".join(f"{indent}{line}\n" for line in lines)
 
 
 def _rule(
