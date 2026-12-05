@@ -494,6 +494,9 @@ _AGREED = [
     'B_PASSWORD="fabricated pass phrase" next=2',
     'C_PASSWORD="fabricated end"',
     "LAST_TOKEN=",
+    # A record break right after the `=` is the value's gap, and past it the value opens at a `,`
+    # as harness 0.225.0 reads one (#578): the box and the print site take it alike.
+    "X_TOKEN=\n,next=1",
     "x_token=abcdefghij TOKEN_FILE=/run/fabricated KEY=abcdefghij PASSWORD=abcdefghij",
     "GH_TOKEN=ghp_Fab1catedGithubToken000000000000 OPENAI_API_KEY=sk-proj-Fab1catedKey00000000",
     "INFO llm provider=openrouter purpose=main endpoint=StreamLake model=z-ai/glm-5.2"
@@ -668,9 +671,6 @@ _DIFFERENT = {
     "B_TOKEN=fabricatedValue0004\u2028next=1\rC_TOKEN=fabricatedValue0005\x00next=2": (
         f"B_TOKEN={BOX_REDACTED_VALUE}\u2028next=1\rC_TOKEN={BOX_REDACTED_VALUE}\x00next=2"
     ),
-    # A record break right after the `=` with no value after it: the canary's run crosses the
-    # break, so the box writes its marker before it, and takes nothing.
-    "X_TOKEN=\n,next=1": f"X_TOKEN={BOX_REDACTED_VALUE}\n,next=1",
     # A canary stop ends a bearer token, as it ends every value: in a JSON line it is structure.
     "X_TOKEN=Bearer abc,fabricatedTail next=1": (
         f"X_TOKEN={BOX_REDACTED_VALUE},fabricatedTail next=1"
