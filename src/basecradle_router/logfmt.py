@@ -475,7 +475,9 @@ def _reached(text: str, at: int) -> bool:
     return at < len(text) and text[at] not in _UNREACHED
 
 
-def _token_after_a_scheme_word(text: str, floor: int, end: int, gap: bool = False) -> int | None:
+def _token_after_a_scheme_word(
+    text: str, floor: int, end: int, gap: bool = False, wide: bool = False
+) -> int | None:
     """Where the token starts, when what was read from ``floor`` ends at ``end`` in a bearer scheme
     word (:data:`_SCHEME_WORD`), with a word on its record after its blanks; else ``None``. A value
     never ends between a scheme word and its token, whatever the scheme word is glued to: a word
@@ -492,7 +494,7 @@ def _token_after_a_scheme_word(text: str, floor: int, end: int, gap: bool = Fals
     ):
         return None
     blanks = (_SCHEME_GAP if gap else _SCHEME_BLANKS).match(text, stem)
-    if blanks is None or not _reached(text, blanks.end()):
+    if blanks is None or not (blanks.end() < len(text) if wide else _reached(text, blanks.end())):
         return None
     return blanks.end()
 
@@ -516,6 +518,7 @@ def _value_end(
     own: str = REDACTED_VALUE,
     *,
     pieces: bool = True,
+    wide: bool = False,
 ) -> int:
     """Where a credential's value from ``start`` ends: past every word the value reaches, each read
     whole as a shell word, and past the canary's run.
@@ -527,6 +530,12 @@ def _value_end(
     a gap to the text's end is the canary's run alone. With ``past``, the walk stops as soon as the
     value reaches past it: all :func:`_reaches_farther` asks. With ``pieces`` false, every word is
     read with no JSON-escaped piece (:func:`_shell_word_end`).
+
+    With ``wide`` (with ``gap``, #578), the gap reading as basecradle-harness 0.225.0 reads it: past
+    a gap the value opens at anything but the text's end, a ``,`` or a ``}`` included, and so does
+    a scheme word's token past its gap; and a marker is kept only where it stands before the gap,
+    so one after a gap is the value's first word. :func:`_read_twice` makes this reading beside the
+    other two, never in their place.
 
     A value reaches its first word, after any tabs it opens with, unless it opens with a marker
     where the canary's run would end after it, which is the whole value: :data:`REDACTED_VALUE`,
@@ -556,9 +565,11 @@ def _value_end(
     while True:  # a value from `at`
         if past is not None and end > past:
             return end
+        if wide and (kept := _kept_end(text, at, own)) is not None:
+            return max(end, kept)
         if gap:
             at = _VALUE_GAP.match(text, at).end()  # the gap before it is the value's (#561)
-            if not _reached(text, at):
+            if at >= len(text) if wide else not _reached(text, at):
                 # Nothing but a gap, or a gap before a `,`, a `}` or the text's end, as after a
                 # scheme word's gap: the canary's run is the whole value.
                 return end
@@ -566,7 +577,7 @@ def _value_end(
                 run_end = canary_run.match(text, at).end()
                 end = max(end, run_end)
         floor = at
-        if (kept := _kept_end(text, at, own)) is not None:
+        if not wide and (kept := _kept_end(text, at, own)) is not None:
             return max(end, kept)
         if not gap and (tabs := _TABS.match(text, at).end()) > at:
             if not _reached(text, tabs):
@@ -579,7 +590,7 @@ def _value_end(
             end = max(end, word_end)
             if at_a_name:
                 break  # a credential name's `=`: its value is read as one from here
-            if (token := _token_after_a_scheme_word(text, at, word_end, gap)) is not None:
+            if (token := _token_after_a_scheme_word(text, at, word_end, gap, wide)) is not None:
                 at = token  # a word after the blanks, on the same record
                 if at >= run_end:
                     run_end = canary_run.match(text, at).end()
@@ -589,7 +600,7 @@ def _value_end(
             if lead is None or word_end > lead.end() or not _reached(text, lead.end()):
                 # No lead word, one the shell reads past, or nothing after its tabs: the value ends,
                 # unless it ends just after a scheme word.
-                if (token := _token_after_a_scheme_word(text, floor, end, gap)) is None:
+                if (token := _token_after_a_scheme_word(text, floor, end, gap, wide)) is None:
                     return end
                 at = floor = token
                 if at >= run_end:
@@ -664,10 +675,21 @@ def _read_twice(text: str) -> str:
     (``A_TOKEN=<TAB> 'q B_TOKEN=x C_TOKEN=<LF>K9…``, where the cut marker's ``'`` closed it and
     ``C_TOKEN=`` was read): in each, that name is text and never searched in this pass, and its
     value is hidden by ``main``'s.
+
+    A third reading is made beside the two passes, never in their place (#578): the gap reading as
+    basecradle-harness 0.225.0 reads it (:func:`_value_end`'s ``wide``), on the text as it came,
+    where a value past a gap opens at anything, a ``,`` or a ``}`` included
+    (``DB_PASSWORD=<TAB>}…``, ``A_TOKEN=Bearer ,eyJ…``). Widened in place, the passes' value past a
+    gap could take a later name inside its quote as text and that name's value shipped
+    (``A_TOKEN= ,'B_TOKEN=' K9…``); beside them, the union keeps every character the two passes
+    took. It is one reading, with no
+    first reading and no window read farther, so it costs a reading of the text, not a pass.
     """
     own = REDACTED_VALUE if OWN in text else OWN
     spans = heapq.merge(
-        _hidden(text, own, pieces=True), _hidden(text, REDACTED_VALUE, pieces=False)
+        _hidden(text, own, pieces=True),
+        _hidden(text, REDACTED_VALUE, pieces=False),
+        _marked(text, gap=True, own=own, pieces=True, wide=True),
     )
     return _written(text, list(_union(spans)), REDACTED_VALUE)
 
@@ -742,15 +764,18 @@ def _redacted(text: str, *, gap: bool, own: str = REDACTED_VALUE) -> str:
     )
 
 
-def _marked(text: str, *, gap: bool, own: str, pieces: bool) -> Iterator[tuple[int, int]]:
+def _marked(
+    text: str, *, gap: bool, own: str, pieces: bool, wide: bool = False
+) -> Iterator[tuple[int, int]]:
     """Where one reading marks each value, in order: the span from the character after a credential
     name's ``=`` to the value's end (:func:`_value_end`), the next name searched for past it. The
     first reading (not ``gap``) leaves a value of gap characters alone to the gap reading, and every
-    value that reading reaches farther (:func:`_read_twice`), and an empty value marks nothing."""
+    value that reading reaches farther (:func:`_read_twice`), and an empty value marks nothing. With
+    ``wide`` (and ``gap``), the gap reading past every gap (:func:`_value_end`'s ``wide``, #578)."""
     pos = 0
     while (match := _CREDENTIAL_NAME.search(text, pos)) is not None:
         start = match.end()
-        end = _value_end(text, start, gap, own=own, pieces=pieces)
+        end = _value_end(text, start, gap, own=own, pieces=pieces, wide=wide)
         if end > start and (
             gap
             or not (

@@ -849,6 +849,7 @@ def test_main_writes_the_verdict_and_the_plans_the_workflow_applies(
 ) -> None:
     advisory = pypi("certifi", "GHSA-1111-2222-3333", "critical")
     monkeypatch.setitem(scan_module.SCANNERS, "pypi", lambda root: [advisory])
+    monkeypatch.setitem(scan_module.SCANNERS, "harness-pin", lambda root: [])
     open_issues = tmp_path / "open.json"
     open_issues.write_text("[]")
     plan_file = tmp_path / "plan.json"
@@ -870,6 +871,7 @@ def test_main_files_a_scanner_that_crashed_never_loses_it_in_a_red_run(
         raise FileNotFoundError("osv-scanner")
 
     monkeypatch.setitem(scan_module.SCANNERS, "pypi", crash)
+    monkeypatch.setitem(scan_module.SCANNERS, "harness-pin", lambda root: [])
     open_issues = tmp_path / "open.json"
     open_issues.write_text("[]")
     plan_file = tmp_path / "plan.json"
@@ -880,6 +882,117 @@ def test_main_files_a_scanner_that_crashed_never_loses_it_in_a_red_run(
     assert written["verdict"] == "error"
     assert [p["title"] for p in written["plans"]] == [ERROR_TITLE]
     assert "FileNotFoundError: osv-scanner" in written["plans"][0]["body"]
+
+
+# --- the differential's pinned harness (#578) ------------------------------------------
+
+
+def _files(*, yanked: bool = False) -> list[dict[str, Any]]:
+    return [{"filename": "basecradle_harness-0-py3-none-any.whl", "yanked": yanked}]
+
+
+def test_a_pin_behind_the_newest_release_is_a_finding_routed_as_an_advisory() -> None:
+    releases = {"0.224.0": _files(), "0.225.0": _files(), "0.226.0": _files()}
+
+    finding = scan_module.stale_pin("0.225.0", releases)
+
+    assert finding is not None
+    assert (finding.ecosystem, finding.package, finding.affected, finding.id) == (
+        "harness-pin",
+        "basecradle-harness",
+        "0.225.0",
+        "behind-0.226.0",
+    )
+    assert finding.url == "https://pypi.org/project/basecradle-harness/0.226.0/"
+    # Low: the capital's inbox, never a page.
+    plan = sole(scan_of(finding).plans([]))
+    assert plan.labels == ["needs-capital"]
+    assert "Pinned harness" in plan.body
+    assert "HARNESS_WHEEL_SHA256" in plan.body
+    assert "`@" not in _without_code_spans(plan.body)
+
+
+def test_a_pin_at_the_newest_release_is_no_finding() -> None:
+    assert scan_module.stale_pin("0.225.0", {"0.224.9": _files(), "0.225.0": _files()}) is None
+
+
+def test_versions_compare_as_numbers_never_as_text() -> None:
+    finding = scan_module.stale_pin("0.99.0", {"0.99.0": _files(), "0.100.0": _files()})
+    assert finding is not None and finding.id == "behind-0.100.0"
+    assert scan_module.stale_pin("0.100.0", {"0.99.0": _files(), "0.100.0": _files()}) is None
+
+
+def test_a_pre_release_a_yanked_release_or_one_with_no_files_is_never_the_newest() -> None:
+    releases = {
+        "0.225.0": _files(),
+        "0.226.0rc1": _files(),
+        "0.226.0.dev1": _files(),
+        "0.227.0": _files(yanked=True),
+        "0.228.0": [],
+    }
+
+    assert scan_module.stale_pin("0.225.0", releases) is None
+
+
+def test_a_pin_or_an_answer_that_cannot_be_read_reaches_no_verdict() -> None:
+    with pytest.raises(ScanError):
+        scan_module.stale_pin("0.225.0rc1", {"0.225.0": _files()})
+    with pytest.raises(ScanError):
+        scan_module.stale_pin("0.225.0", None)
+    with pytest.raises(ScanError):
+        scan_module.stale_pin("0.225.0", {"0.226.0rc1": _files()})
+
+
+def test_the_pin_is_read_from_the_differential_once(tmp_path: Any) -> None:
+    (tmp_path / "tests").mkdir()
+    pinned = tmp_path / scan_module.HARNESS_PIN_FILE
+    pinned.write_text('x = 1\nHARNESS_VERSION = "0.225.0"\n')
+
+    found = scan_module.scan_harness_pin(tmp_path, lambda: {"0.226.0": _files()})
+    assert [a.key for a in found] == ["harness-pin:basecradle-harness:behind-0.226.0"]
+    assert scan_module.scan_harness_pin(tmp_path, lambda: {"0.225.0": _files()}) == []
+
+    pinned.write_text('HARNESS_VERSION = "0.225.0"\nHARNESS_VERSION = "0.224.0"\n')
+    with pytest.raises(ScanError):
+        scan_module.scan_harness_pin(tmp_path, lambda: {"0.226.0": _files()})
+
+
+def test_the_pin_the_check_reads_is_the_one_the_differential_runs() -> None:
+    sys.path.insert(0, str(REPO / "tests"))
+    try:
+        import scrub_differential
+    finally:
+        sys.path.remove(str(REPO / "tests"))
+
+    text = (REPO / scan_module.HARNESS_PIN_FILE).read_text()
+    assert scan_module.HARNESS_PIN.findall(text) == [scrub_differential.HARNESS_VERSION]
+
+
+def test_main_files_a_stale_pin_and_a_failed_pin_check_as_the_scan_does(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    open_issues = tmp_path / "open.json"
+    open_issues.write_text("[]")
+    plan_file = tmp_path / "plan.json"
+    behind = scan_module.stale_pin("0.225.0", {"0.226.0": _files()})
+    monkeypatch.setitem(scan_module.SCANNERS, "pypi", lambda root: [])
+    monkeypatch.setitem(scan_module.SCANNERS, "harness-pin", lambda root: [behind])
+
+    scan_module.main(["--open-issues", str(open_issues), "--plan", str(plan_file)])
+
+    written = json.loads(plan_file.read_text())
+    assert written["verdict"] == "advisories"
+    assert [(p["action"], p["labels"]) for p in written["plans"]] == [("create", ["needs-capital"])]
+
+    def unreachable(root: Any) -> list[Advisory]:
+        raise OSError("pypi.org unreachable")
+
+    monkeypatch.setitem(scan_module.SCANNERS, "harness-pin", unreachable)
+    scan_module.main(["--open-issues", str(open_issues), "--plan", str(plan_file)])
+
+    written = json.loads(plan_file.read_text())
+    assert written["verdict"] == "error"
+    assert "Pinned harness scan" in written["plans"][0]["body"]
 
 
 # --- where it runs ----------------------------------------------------------------------

@@ -38,7 +38,11 @@ readings make one pass (`PASS`), and the pass is made twice, with the piece and 
 (`without_the_piece`), and the marker goes over every span either hides (`BOTH`, #578): a value the
 piece lengthens can open a quote over a later name, which is then never searched. So the readings
 yield where they mark (`redactor`'s `spans`), and the program writes the marker from those spans
-(`WRITE`), the gap reading's read back into the text the first read (`BACK`).
+(`WRITE`), the gap reading's read back into the text the first read (`BACK`). Beside the two passes
+the gap reading is made once more, on the reply as it came, as harness 0.225.0 reads it
+(`VALUE_WIDE`, `logfmt._value_end`'s `wide`): past a gap a value opens at anything, a `,` or a `}`
+included. It is one reading, with no first reading and no window read farther, so it costs the
+program a reading of the reply, not a pass.
 """
 
 # ruff: noqa: E501 — `PROGRAM` is one shell line of the shipped script.
@@ -269,6 +273,22 @@ LAST_INNER_NAME = f"{TO_A_NAME}(?:{KEPT_MARKER}|{GAP_ALONE})"
 #: at every piece would read the word again at each); or a gap alone, to the text's end.
 VALUE = f"(?:{KEPT_MARKER}|{OPENING_GAP}(?![,}}]){ITEM}*(?:{LAST_INNER_NAME}|{LEAD}|{PIECE}+)|{GAP_RUN}+(?={VALUE_GAP}*+(?:[,}}]|\\\\z)))"
 
+#: The gap reading as the harness reads it (#578, `logfmt._value_end`'s `wide`), for the third pass:
+#: a value past a gap opens at anything but the text's end, a `,` and a `}` included, and so does a
+#: scheme word's token past its gap; and a marker is kept only where it stands right after the `=`,
+#: so one after a gap is read as the value's first word.
+SCHEME_END_WIDE = f"(?<={SCHEME_WORD}){VALUE_GAP}++(?!\\\\z)"
+GAP_ALONE_WIDE = f"{GAP_RUN}*(?={VALUE_GAP}*+\\\\z)"
+ITEM_WIDE = (
+    f"(?:{CLOSED_PIECE}*+(?:{A_NAMES_EQ}(?!{KEPT}){OPENING_GAP}(?!\\\\z)|{SCHEME_END_WIDE})"
+    f"|{LEAD}(?={REACH}))"
+)
+LAST_INNER_NAME_WIDE = f"{TO_A_NAME}(?:{KEPT}|{GAP_ALONE_WIDE})"
+VALUE_WIDE = (
+    f"(?:{KEPT}|{OPENING_GAP}{ITEM_WIDE}*(?:{LAST_INNER_NAME_WIDE}|{LEAD}|{PIECE}+)"
+    f"|{GAP_RUN}+(?={VALUE_GAP}*+\\\\z))"
+)
+
 #: The first reading's value (#561): the value as the translator's first reading reads it, the one
 #: before the gap, byte for byte (pinned by a test): no gap after a name's or an inner name's `=`,
 #: blanks after a scheme word, and every gap character a piece of the word. The program reads it
@@ -471,8 +491,9 @@ PASS = (
 )
 
 #: Both passes on every reply, with a JSON-escaped piece and `$o` (`f`) and as `main` made them,
-#: without one and with the marker itself (`g`), united (`logfmt._read_twice`, #578).
-BOTH = "def both(f; g): [f, g] | add | union;"
+#: without one and with the marker itself (`g`), and the gap reading past every gap (`h`), united
+#: (`logfmt._read_twice`, #578).
+BOTH = "def both(f; g; h): [f, g, h] | add | union;"
 
 
 def gspans_first(name: str, farther: str) -> str:
@@ -542,7 +563,8 @@ def program_jq(
         f" | {FARTHERS} {UNION} {WRITE} {BACK} {PASS} {BOTH} {readings}"
         f' write(both(pass(first_reading("{VALUE_PLAIN}"); gap_reading({with_own(VALUE)}); $o);'
         f' pass(first_reading_np("{without_the_piece(VALUE_PLAIN)}");'
-        f" gap_reading({with_own(without_the_piece(VALUE), '$r')}); $r)); $r)"
+        f" gap_reading({with_own(without_the_piece(VALUE), '$r')}); $r);"
+        f" gap_reading({with_own(VALUE_WIDE)})); $r)"
         f' | redact("{RUN}") | {cut}'
     )
 

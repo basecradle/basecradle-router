@@ -350,8 +350,6 @@ def test_a_scheme_word_a_tab_glues_to_a_value_goes_with_its_token(
         ("A_TOKEN=x\t,next=1", "A_TOKEN='<a redacted value>',next=1"),
         ("A_TOKEN=x\t\rnext=1", "A_TOKEN='<a redacted value>'\rnext=1"),
         ("A_TOKEN=x\t\u2028next=1", "A_TOKEN='<a redacted value>'\u2028next=1"),
-        # A scheme word's token is a word reached after its blanks the same way (#502's review).
-        ("A_TOKEN=Bearer ,next=1 b=2", "A_TOKEN='<a redacted value>' ,next=1 b=2"),
     ],
 )
 def test_a_word_after_the_tabs_outside_the_canarys_run_is_not_the_values(
@@ -360,6 +358,27 @@ def test_a_word_after_the_tabs_outside_the_canarys_run_is_not_the_values(
     # The canary's run ends at a `,`, a `}` or a record break, so a word starting there is not one
     # it reaches across the tab, and a value never runs into the next record. Read again, the
     # marker stands where the run would end after it, so it is the whole value and stays.
+    assert redact_credentials(text) == redacted
+    assert redact_credentials(redacted) == redacted
+    assert silent(canary, redacted)
+
+
+@pytest.mark.parametrize(
+    ("text", "redacted"),
+    [
+        # Past the gap after a name's `=`, an inner name's `=` or a scheme word, a value opens at
+        # anything, a `,` or a `}` included, as harness 0.225.0 reads it (#578).
+        ("A_TOKEN=Bearer ,next=1 b=2", "A_TOKEN='<a redacted value>' b=2"),
+        ("PASSWORD=bearer\t}K9fabricated b=1", "PASSWORD='<a redacted value>' b=1"),
+        ("A_TOKEN=x,B_TOKEN=\t,next=1", "A_TOKEN='<a redacted value>'"),
+        ("DB_PASSWORD=\t}K9fabricated next=1", "DB_PASSWORD='<a redacted value>' next=1"),
+        ("A_TOKEN= =,K9fabricated\n next", "A_TOKEN='<a redacted value>'\n next"),
+        # Read beside `main`'s readings, never in their place: widened in place, the value past the
+        # gap took a later name inside its quote as text, and that name's value shipped.
+        ("A_TOKEN= ,'B_TOKEN=' K9fabricated next=1", "A_TOKEN='<a redacted value>'"),
+    ],
+)
+def test_a_value_past_a_gap_opens_at_anything(text: str, redacted: str, canary) -> None:
     assert redact_credentials(text) == redacted
     assert redact_credentials(redacted) == redacted
     assert silent(canary, redacted)
@@ -394,8 +413,6 @@ def test_a_word_after_the_tabs_outside_the_canarys_run_is_not_the_values(
         # An inner name's value past its gap goes with it (#561); a gap alone to the end is none.
         ("A_TOKEN=x,B_TOKEN= next=1", "A_TOKEN='<a redacted value>'"),
         ("A_TOKEN=x,B_TOKEN=\t next=1", "A_TOKEN='<a redacted value>'"),
-        # A gap before a `,` or a `}` ends the value, as after a scheme word's gap (#561).
-        ("A_TOKEN=x,B_TOKEN=\t,next=1", "A_TOKEN='<a redacted value>',next=1"),
         ("A_TOKEN=x,B_TOKEN=\n  ", "A_TOKEN='<a redacted value>'\n  "),
         # A name inside a quote is the quote's text, not an assignment: nothing past the quote goes.
         ("A_TOKEN='B_TOKEN=x' next=1 other=2", "A_TOKEN='<a redacted value>' next=1 other=2"),
@@ -789,14 +806,15 @@ def test_a_run_that_carries_a_value_to_the_first_readings_character_takes_it_who
 def test_a_text_that_holds_the_first_readings_character_is_read_with_the_marker() -> None:
     # As before #578, and the character itself is left as it stands. The gap reading still cuts
     # the first reading's marker, but its span is read back into the text (`logfmt._back`), so
-    # the marker goes over the same characters as before, written once and whole.
+    # the marker is written once and whole; the reading past every gap (#578, harness 0.225.0)
+    # reads the quote it opens to the text's end, as the harness does.
     for text in CUT_MARKER_SHAPES:
-        held = f"{text} {logfmt.OWN}"
+        held = f"{logfmt.OWN} {text}"
         assert (
             _before_578(held)
-            == f"A_TOKEN='<a redacted value>' redacted value>' next=1 {logfmt.OWN}"
+            == f"{logfmt.OWN} A_TOKEN='<a redacted value>' redacted value>' next=1"
         )
-        assert redact_credentials(held) == f"A_TOKEN='<a redacted value>' next=1 {logfmt.OWN}"
+        assert redact_credentials(held) == f"{logfmt.OWN} A_TOKEN='<a redacted value>'"
     assert (
         redact_credentials(f"A_TOKEN=x {logfmt.OWN}")
         == f"A_TOKEN='<a redacted value>' {logfmt.OWN}"
@@ -976,13 +994,14 @@ _UNDER_AN_OPEN_QUOTE = [
 
 
 def _the_pass_alone(patch: pytest.MonkeyPatch, *, pieces: bool) -> None:
-    """Make the redaction read only one pass: with the piece, or ``main``'s (``pieces``)."""
+    """Make the redaction read only one pass: with the piece, or ``main``'s (``pieces``). The pass
+    past every gap (#578) is read in neither."""
     hidden = logfmt._hidden
     patch.setattr(
         logfmt,
         "_hidden",
-        lambda text, own, *, pieces=True, keep=pieces: (
-            hidden(text, own, pieces=pieces) if pieces == keep else []
+        lambda text, own, *, pieces=True, wide=False, keep=pieces: (
+            hidden(text, own, pieces=pieces) if pieces == keep and not wide else []
         ),
     )
 
