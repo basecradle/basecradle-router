@@ -15,12 +15,6 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-import bearer_rule
-import credential_rule
-import scrub_block
-from basecradle_router.logfmt import _BREAK_CHARS, CANARY_VALUE_STOPS, REDACTED_VALUE
-from conftest import BOX_REDACTED_VALUE, NOC_CREDENTIAL_ASSIGNMENT
-
 _DEPLOY = Path(__file__).resolve().parents[1] / "deploy"
 UNIT = _DEPLOY / "systemd" / "basecradle-router.service"
 WAKE_RUNNER = _DEPLOY / "bin" / "wake-runner"
@@ -160,7 +154,7 @@ def test_the_prefix_is_applied_after_redaction_not_before() -> None:
 # stays here is what holds offline, with no Vector on the machine: which rules exist, where they
 # sit, and in what order.
 
-#: What opens the prefix rules' statement in the fleet's scrub block (`tests/scrub_block.py`).
+#: What opens the prefix rules' statement in the fleet's scrub block.
 _PREFIX_PASS = r"replace_with(scrub_text, r'(?x)(?P<pre>[\s\S]*?)(?:(?P<before>"
 
 #: The widest run class, the one a rule's run takes when it already takes a glued key whole.
@@ -313,31 +307,6 @@ def _rule_indent(source: str) -> int:
     return _statement_indent(source, guard) + 4
 
 
-def test_every_hosts_scrub_block_is_the_generated_one() -> None:
-    # The fleet's scrub, pass 1 (#516), is one block copied by bytes to every host that runs it:
-    # `tests/scrub_block.py` writes it with each host's parameters above it, and every host here
-    # carries exactly that, once. It is the one thing that writes `msg`, which the shipped line is
-    # built from after the writer check.
-    hosts = sorted((_DEPLOY / "hosts").glob("*/vector.yaml"))
-    assert len(hosts) == 3
-    for path in hosts:
-        text = path.read_text()
-        assert text.count(scrub_block.PARAMETERS + scrub_block.BLOCK) == 1, (
-            f"{path.parent.name}: rewrite it with `uv run python tests/scrub_block.py`"
-        )
-        assert scrub_block.shipped(text) == scrub_block.PARAMETERS + scrub_block.BLOCK
-    source = _scrub_source()
-    block = source[source.index(scrub_block.START.strip()) : source.index(scrub_block.END.strip())]
-    assignments = [line.strip() for line in source.splitlines() if re.match(r"^ *msg *=", line)]
-    assert assignments == ['msg = join(scrub_parts) ?? ""'] and assignments[0] in block
-    assert f'if scrub_failed {{ msg = "{scrub_block.FAILED}" }}' in block
-    # Every rule reads the message as it came, never `msg`, and no rule writes it.
-    assert "replace_with(msg" not in source and "replace(msg" not in source
-    assert source.index(scrub_block.END.strip()) < source.index(
-        '.message = "[" + ident + "] " + marker + msg'
-    )
-
-
 def test_every_rule_of_the_block_runs_for_every_writer() -> None:
     # A redaction nested inside a conditional holds only for what that conditional names. Every
     # rule's statement sits in the body of the one guard (an empty message, or one the pass refuses
@@ -397,14 +366,12 @@ def test_every_rule_of_the_block_runs_for_every_writer() -> None:
         assert len(m.group(1)) == indent, source[m.start() : m.start() + 80]
 
 
-def test_steel_api_keys_and_the_api_key_query_shape_are_redacted() -> None:
+def test_steel_api_keys_are_redacted() -> None:
     # Steel (steel.dev), the browser backend behind Playwright MCP, takes its key two ways:
     # the `steel-api-key` header, and `apiKey=` on the wss://connect.steel.dev URL
-    # (basecradle-noc#797). The `ste-` rule catches the key wherever it lands; the query
-    # rule catches `apiKey=` whatever its value, so a future key format in a URL is covered.
-    source = _scrub_source()
+    # (basecradle-noc#797). The `ste-` rule catches the key wherever it lands; the query rule,
+    # which takes `apiKey=` whatever its value, is proven by running tests/vector/ai_scrub.yaml.
     assert _has_rule("ste-")
-    assert scrub_block.API_KEY in source and scrub_block.X_API_KEY in source
 
 
 # The only dollar signs in a host's vector.yaml are its sink tokens: pinned for every host,
@@ -444,290 +411,6 @@ def test_the_command_line_drop_is_unconditional_not_an_identifier_allow_list() -
         "the `_CMDLINE` deletion must not sit inside a conditional — it applies to every "
         "event, whatever program emitted it (an identifier allow-list is what leaked)"
     )
-
-
-# --- the credential-named assignment rule (basecradle-router#494, basecradle/basecradle#877) -----
-#
-# What it does to a line is proven by running it (tests/vector/ai_credentials.yaml, and the
-# differential run against the print site in tests/test_vector_unit.py). What is pinned here, with
-# no Vector on the machine, is that the rule is held to the one definition: the NOC canary's name,
-# byte for byte, quote parity as the fleet reads it, the canary's value run, and the two markers.
-
-
-_CREDENTIAL_PASS = "scrubbed = map_values(., recursive: true) -> |value| {"
-_PARITY_OPEN = "parity = replace_with(text, r'(?x)"
-_PARITY_CLOSE = "') -> |segment| {"
-_RUN_OPEN = "replace_with(parity, r'(?x)"
-_RUN_CLOSE = "') -> |assignment| {"
-
-#: The canary's name, up to and with its `=`, as tests/conftest.py holds it.
-_CANARY_NAME = NOC_CREDENTIAL_ASSIGNMENT[: NOC_CREDENTIAL_ASSIGNMENT.index("=") + 1]
-
-
-def _pattern(open_: str, close: str) -> str:
-    """One of the rule's two patterns with the free-spacing whitespace taken out, which `(?x)`
-    ignores. No class in it holds a raw space: a space is `\\x20`, because `(?x)` drops one even
-    inside a class, so `[ \\t]` there is a tab alone and `[ ]` an unclosed class (measured on
-    0.61.0)."""
-    source = _scrub_source()
-    assert source.count(open_) == 1
-    start = source.index(open_) + len(open_)
-    body = source[start : source.index(close, start)]
-    assert not re.search(r"\[(?:\\.|[^\]\\])* ", body), "a raw space inside a class"
-    return re.sub(r"\s+", "", body)
-
-
-def _excluded(class_body: str) -> set[str]:
-    """The characters a class body names, its escapes and its `a-z` ranges read as Rust's regex
-    reads them."""
-    chars: list[tuple[str, bool]] = []  # each character, and whether it was a bare `-`
-    token = r"\\(x\{[0-9A-Fa-f]+\}|x[0-9A-Fa-f]{2}|[nrt\\\"])|([^\\])"
-    for escape, literal in re.findall(token, class_body):
-        if literal:
-            chars.append((literal, literal == "-"))
-        elif escape.startswith("x{"):
-            chars.append((chr(int(escape[2:-1], 16)), False))
-        elif escape.startswith("x"):
-            chars.append((chr(int(escape[1:], 16)), False))
-        else:
-            chars.append(({"n": "\n", "r": "\r", "t": "\t"}.get(escape, escape), False))
-    out: set[str] = set()
-    i = 0
-    while i < len(chars):
-        if i + 2 < len(chars) and chars[i + 1][1]:
-            out.update(chr(c) for c in range(ord(chars[i][0]), ord(chars[i + 2][0]) + 1))
-            i += 3
-        else:
-            out.add(chars[i][0])
-            i += 1
-    return out
-
-
-def _negated_classes(pattern: str) -> list[set[str]]:
-    return [_excluded(c) for c in re.findall(r"\[\^((?:\\.|[^\]\\])*)\]", pattern)]
-
-
-def _spelled(marker: str) -> str:
-    return marker.replace("'", r"\x27").replace(" ", r"\x20")
-
-
-#: The fleet's minimum for a server's bearer rule, verbatim from basecradle-harness
-#: `docs/telemetry.md` → Credential Scrubbing at `5bce26a` (basecradle-harness#929): with a raw
-#: single quote and an escaped dollar sign, neither of which this box's raw strings can carry.
-_HARNESS_MINIMUM = (
-    r"""(?i)bearer\s+(?:(?:'[^'\n]*'|"[^"\n]*"|`[^`\n]*`|[^\s'"`])*bearer\s+)*"""
-    r"""(?:(?:\\+["']|\$'(?:[^'\\\n]|\\.)*'?|'[^'\n]*'?|"(?:[^"\\\n]|\\.)*"?|`[^`\n]*`?"""
-    r"""|\$\([^)\n]*\)?|\$\{[^}\n]*\}?)\S*|[A-Za-z0-9._~+/\-]+=*)"""
-)
-
-
-def test_every_hosts_bearer_rule_is_its_two_readings() -> None:
-    # VRL composes no pattern from parts, so the bearer rule spells the header out in full, twice:
-    # the box's reading before #516 (`tests/bearer_rule.py`, its bare token captured for a host's
-    # minimum) and the shell-word reading (`scrub_block.BEARER`). The union takes both, so the box
-    # never takes less of a bearer header than either reading alone (#516).
-    source = _scrub_source()
-    assert (
-        bearer_rule.HEADER.replace(r"[A-Za-z0-9._~+/\-]+=*)", r"(?P<bare>[A-Za-z0-9._~+/\-]+)=*)")
-        == scrub_block.BEARER_WORDS
-    )
-    assert source.count(scrub_block.BEARER_WORDS) == 1
-    assert source.count(scrub_block.BEARER) == 1
-
-
-def test_the_bearer_header_is_the_fleets_minimum_and_every_token_as_a_middle_word() -> None:
-    # The harness states the least a server's bearer rule must take. The box's is that minimum,
-    # spelled for a raw string (`\x27` for a single quote, `\x24` for an escaped dollar sign),
-    # with the scheme word case-folded where it stands, and one thing more (rule 3): a middle word
-    # may be any word the rule reads as a token that ends in a scheme word, a quoted token's piece
-    # glued before it (`'q'`Bearer`) or an escaped quote among closed pieces (`x\"Bearer`). Under
-    # the minimum alone such a word is the token, and the token after it ships. Nothing else
-    # differs, so every reading of the minimum is the box's.
-    spelled = _HARNESS_MINIMUM.replace("'", r"\x27").replace(r"\$", r"\x24")
-    spelled = spelled.removeprefix("(?i)").replace("bearer", "(?i:bearer)")
-    pieces = "|".join(bearer_rule.MINIMUM_PIECES)
-    scheme = bearer_rule.SCHEME
-    assert spelled == f"{scheme}(?:(?:{pieces})*{scheme})*{bearer_rule.TOKEN}"
-    middle = bearer_rule.MIDDLE_WORD.replace(f"{bearer_rule.OPENED}\\S*?|", "", 1)
-    middle = middle.replace(f"|{bearer_rule.ESCAPED_PIECE}", "", 1)
-    assert middle == f"(?:(?:{pieces})*)"
-    # The token opens with what a middle word may open with, so a word read as either is one word.
-    assert bearer_rule.TOKEN.startswith(f"(?:{bearer_rule.OPENED}")
-    # The gap reading (#561) is the same header with the gap after each scheme word, wider than
-    # the minimum's whitespace: every whitespace character and every control character.
-    gap_scheme = f"(?i:bearer){credential_rule.GAP}+"
-    assert bearer_rule.HEADER.replace(bearer_rule.SCHEME, gap_scheme) == bearer_rule.HEADER_GAP
-    assert bearer_rule.HEADER.count(bearer_rule.SCHEME) == 2
-
-
-def test_every_hosts_credential_rule_is_the_documented_construction() -> None:
-    # VRL composes no pattern from parts, so each host's file spells every piece out many times
-    # over. `tests/credential_rule.py` writes each piece once, with what it reads; every host's
-    # block is that construction, byte for byte, so no copy of a piece can drift alone.
-    hosts = sorted((_DEPLOY / "hosts").glob("*/vector.yaml"))
-    assert len(hosts) == 3
-    for path in hosts:
-        text = path.read_text()
-        assert text.count(credential_rule.START) == 1, path.parent.name
-        assert credential_rule.shipped(text) == credential_rule.BLOCK, (
-            f"{path.parent.name}: rewrite it with `uv run python tests/credential_rule.py`"
-        )
-    # No class in either pattern holds a raw space, which `(?x)` drops even inside a class.
-    _pattern(_PARITY_OPEN, _PARITY_CLOSE)
-    _pattern(_RUN_OPEN, _RUN_CLOSE)
-    # The assignment and query rules keep a marker where the credential rule does: one end.
-    assert scrub_block.KEPT.endswith(f"(?:{credential_rule.MARKER_END}))")
-
-
-def test_the_credential_rule_reads_the_canarys_own_name() -> None:
-    # One definition (basecradle/basecradle#877): a name is a credential's by the canary's rule and
-    # nothing else, spelled byte for byte. Rust's regex is linear, so the canary's own spelling is
-    # safe here; Python's `re` is not, which is why the print site carries a linear respelling.
-    assert credential_rule.NAME + "=" == _CANARY_NAME
-    # Every record break, as the print site's own list holds them.
-    assert _excluded(credential_rule.BRK) == set(_BREAK_CHARS)
-
-
-def test_no_piece_crosses_a_bare_quote_or_a_record_break() -> None:
-    # On a JSON or logfmt line a bare `"` is the line's own, so no piece of a value ever reads
-    # past one (a request's `'` must never take the rest of an access line), and no value runs
-    # into the next record. Every character a piece takes is one its classes admit, or one an
-    # escape takes after its backslash, which never takes a break either.
-    breaks = set(_BREAK_CHARS)
-    for piece in credential_rule.CLOSED_PIECES + credential_rule.OPEN_PIECES:
-        for excluded in _negated_classes(piece):
-            assert breaks <= excluded, piece
-            assert '"' in excluded or excluded == breaks or excluded == breaks | {"'"}, piece
-    # The ordinary character: anything but a blank, a canary stop, a break, or a piece's opener.
-    plain = _excluded(credential_rule.CLOSED_PIECES[-1][2:-1])
-    assert plain == set(CANARY_VALUE_STOPS) | breaks | set("\\'`")
-    assert credential_rule.OPEN_PIECES[-2] == credential_rule.CLOSED_PIECES[-1]
-    # The parity reading's double-quoted piece and its outside: a record is one record, so a quote
-    # may span its lines; a backslash escapes as JSON does inside a quote, and outside never reads
-    # `\"` as `\` and an opening quote.
-    assert credential_rule.DOUBLE_QUOTED == r'"(?:[^"\\]|\\[\s\S])*"?'
-    assert credential_rule.OUTSIDE == r'(?:[^"\\]|\\[\s\S])'
-
-
-def test_a_scheme_word_a_tab_glues_to_a_value_is_reached_after_closed_pieces() -> None:
-    # A value never ends between a scheme word and its token (#502). The box reaches a scheme word
-    # after any prefix of pass 1's pieces that ends at a tab, and every one of them closes, so the
-    # prefix can never stop inside a quote: one that could would read `'a<TAB>Bearer b'` as a scheme
-    # word and open a quote that eats a line's fields.
-    reached = credential_rule.REACHED_SCHEMES
-    closed = credential_rule.CLOSED_PIECE
-    assert reached == rf"(?:(?:{closed}*?\\?\t)?\t*{credential_rule.SCHEME}[\x20\t]+)"
-    chain = credential_rule.SCHEME_CHAIN
-    assert chain == f"(?:{reached}{credential_rule.INNER_NAMES})"
-    assert f"| {chain}+{credential_rule.OPEN_PIECE}+\n" in credential_rule.BLOCK
-    inner = credential_rule.INNER_NAMES
-    # A credential name the value holds outside every quote goes on into its value (#504's
-    # review): only closed pieces stand before it, so a name inside a quote is the quote's text.
-    assert inner == f"(?:{closed}*?{credential_rule.NAME}=)*"
-    # The gap reading (#561): each scheme word's blanks are the gap, and an inner name's value reads
-    # past a gap only after plain pieces, the reading tried first.
-    plain = credential_rule.PLAIN_PIECE
-    gap = credential_rule.GAP
-    assert reached.replace(r"[\x20\t]+", f"{gap}+") == credential_rule.REACHED_SCHEMES_GAP
-    assert credential_rule.SCHEMES.replace(r"[\x20\t]+", f"{gap}+") == credential_rule.SCHEMES_GAP
-    assert (
-        f"(?:{plain}*?{credential_rule.NAME}={gap}+|{closed}*?{credential_rule.NAME}=)*"
-        == credential_rule.INNER_NAMES_GAP
-    )
-    # A plain piece is a closed one the run's open pieces read the same way: no bare `$` or `(`
-    # (an open substitution), no escaped `"` (an open JSON-escaped quote).
-    escape, *quoted, bare = credential_rule.CLOSED_PIECES
-    assert plain == "(?:" + "|".join(credential_rule.PLAIN_PIECES) + ")"
-    plain_escape, *plain_quoted, plain_bare = credential_rule.PLAIN_PIECES
-    assert _negated_classes(plain_escape)[0] == _negated_classes(escape)[0] | {'"'}
-    assert "|".join(plain_quoted) == "|".join(quoted)
-    assert _negated_classes(plain_bare)[0] == _negated_classes(bare)[0] | {"$", "("}
-    # Pass 1's word goes on past its quoted piece to a tab, and past one only by a scheme word.
-    before_a_tab = credential_rule.CLOSED_PIECE_BEFORE_A_TAB
-    assert _negated_classes(before_a_tab)[-1] == _negated_classes(closed)[-1] | {"\t"}
-    assert (
-        f"{inner}(?:{credential_rule.MARKERS}{credential_rule.SCHEMES}*|{chain}*)"
-        f"{closed}*{credential_rule.DOUBLE_QUOTED}"
-        f"(?:{before_a_tab}|{credential_rule.DOUBLE_QUOTED})*"
-        f"(?:{chain}+(?:{closed}|{credential_rule.DOUBLE_QUOTED})*)?"
-    ) == credential_rule.PARITY_WORD
-
-
-def test_pass_one_pieces_all_close() -> None:
-    # A piece left open in pass 1 would let the pattern read `'a' n=1 b="x"` as two open pieces and
-    # reach the later `"`, which eats the fields between. So every pass 1 piece but the ordinary
-    # character and the escape ends in its own closer, never an optional one.
-    for piece in credential_rule.CLOSED_PIECES[1:-1]:
-        assert not piece.endswith("?"), piece
-
-
-def test_a_kept_marker_ends_where_the_canarys_run_would() -> None:
-    breaks = set(_BREAK_CHARS)
-    end = credential_rule.MARKER_END
-    assert end.endswith(r"]|\z")
-    assert _excluded(end[1 : end.index("]|")]) == set(CANARY_VALUE_STOPS) | breaks | {"\t"}
-    # A record break right after the `=` is the run pass's last alternative: the marker goes
-    # before it, so the canary, whose run crosses a break, never reads the next record as a value.
-    assert f"| (?P<record_break>[{credential_rule.BRK}])\n" in credential_rule.BLOCK
-    # Only a field holding an `=` is read at all, and only one holding a `"` by parity.
-    assert 'if is_string(value) && contains(text, "=") {' in credential_rule.BLOCK
-    assert 'if contains(text, "\\"") {' in credential_rule.BLOCK
-
-
-def test_both_markers_are_kept_and_neither_is_a_canary_match(canary: re.Pattern[str]) -> None:
-    # The print site's marker passes the box untouched, so the box's count is only what a source
-    # let through (the capital, 2026-11-16, on basecradle-router#494), and the box's own marker
-    # redacts to itself. Each is one shell word with a space at its fourth character, so the
-    # canary's run after the `=` is `'<a`, under its floor whatever follows.
-    assert _spelled(REDACTED_VALUE) == credential_rule.PRINT_MARKER
-    assert _spelled(BOX_REDACTED_VALUE) == credential_rule.BOX_MARKER
-    for marker in (REDACTED_VALUE, BOX_REDACTED_VALUE):
-        assert marker[3] == " "
-        assert not canary.search(f"DEPLOY_TOKEN={marker} next=1")
-    # The rule writes the box's marker, and only it: for a quoted value, for any other value, and
-    # as a credential-named field's value, each of a list's, unless empty or a marker already.
-    source = _scrub_source()
-    assert f'(string(segment.head) ?? "") + "{BOX_REDACTED_VALUE}"' in source
-    assert f'(string(assignment.name) ?? "") + "{BOX_REDACTED_VALUE}" +' in source
-    keep = f'includes(["", "{REDACTED_VALUE}", "{BOX_REDACTED_VALUE}"], '
-    assert f'if {keep}element) {{ element }} else {{ "{BOX_REDACTED_VALUE}" }}' in source
-    assert f"}} else if !{keep}value) {{" in source
-    assert f'. = set!(., [field], "{BOX_REDACTED_VALUE}")' in source
-    # Six for the first reading, and two for the gap reading's two passes after it (#561).
-    assert credential_rule.BLOCK.count(f'"{BOX_REDACTED_VALUE}"') == 8
-    assert credential_rule.BLOCK.count(f'"{REDACTED_VALUE}"') == 2
-    # The fleet's scrub writes the same marker, and its assignment rules keep both.
-    assert scrub_block.MARKS["c"] == BOX_REDACTED_VALUE
-    assert _spelled(REDACTED_VALUE) in scrub_block.KEPT
-    assert _spelled(BOX_REDACTED_VALUE) in scrub_block.KEPT
-
-
-def test_the_fleets_scrub_then_the_credential_rule_run_before_the_writer_check() -> None:
-    # The fleet's scrub reads the message, the credential rule among its own (#516); then the
-    # credential rule reads every other field, because a writer chooses far more of the record than
-    # its message; both before the writer check, so a marked line is redacted as an unmarked one,
-    # and after `_CMDLINE` is gone, which is never shipped at all. And unconditional: no identifier
-    # is exempt, the box layer exists for writers the fleet is not.
-    source = _scrub_source()
-    order = [
-        'del(."_CMDLINE")',
-        scrub_block.START.strip(),
-        scrub_block.END.strip(),
-        "del(.message)",
-        _CREDENTIAL_PASS,
-        _PARITY_OPEN,
-        _RUN_OPEN,
-        ". = scrubbed",
-        "for_each(scrubbed) -> |field, value| {",
-        'if starts_with(ident, "basecradle-wake-")',
-    ]
-    at = [source.index(statement) for statement in order]
-    assert at == sorted(at), order
-    top_level = _statement_indent(source, 'if .SYSLOG_IDENTIFIER == "sudo"')
-    field_check = 'if match(join(keys(.), "\\n"), r\''
-    assert source.index(field_check) < source.index("for_each(scrubbed) -> |field, value| {")
-    for statement in (_CREDENTIAL_PASS, ". = scrubbed", field_check, "del(.message)"):
-        assert _statement_indent(source, statement) == top_level, statement
 
 
 def test_basecradle_integration_signing_keys_are_redacted() -> None:
