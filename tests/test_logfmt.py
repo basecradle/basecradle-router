@@ -279,19 +279,23 @@ def test_bounded_cuts_to_the_bound_with_an_ellipsis() -> None:
     assert not cut[:-1].endswith(" ")
 
 
-def test_bounded_never_cuts_inside_a_credential_shaped_run() -> None:
-    # A key cut short of its rule's minimum would match no box redaction and ship as a prefix,
-    # so a run straddling the bound goes whole — as the harness's `bounded` does (#385).
-    head = "a" * 230
-    cut = bounded(f"{head} ghp_{'A' * 40}")
-    assert cut == f"{head}…"
-    assert "ghp_" not in cut
-
-
-def test_bounded_keeps_a_run_that_ends_exactly_at_the_cut() -> None:
+def test_bounded_cuts_at_the_bound_wherever_it_falls() -> None:
+    # A plain cut (#586): no character before the bound is dropped but a trailing blank.
     assert bounded("x" * 239 + " more words") == "x" * 239 + "…"
+    assert bounded("x" * 238 + " more words") == "x" * 238 + "…"
+    assert bounded("a" * 230 + " " + "b" * 40) == "a" * 230 + " " + "b" * 8 + "…"
+    assert bounded("abcdef", 4) == "abc…"
 
 
-def test_bounded_omits_a_value_that_is_one_run_past_the_bound() -> None:
-    assert bounded("k" * 300) == ""
-    assert log_fields(error=bounded("k" * 300)) == ""
+def test_bounded_keeps_one_long_token_cut_so_its_field_is_never_dropped() -> None:
+    assert bounded("k" * 300) == "k" * 239 + "…"
+    assert log_fields(error=bounded("k" * 300)) == "error=" + "k" * 239 + "…"
+
+
+def test_a_value_is_written_as_it_is_whatever_it_names() -> None:
+    # Nothing in the router rewrites a log line (#586): a secret is stopped at the forwarder, where
+    # logs leave a server. Flattening, quoting and the bound are the line's shape, never a filter.
+    assert log_fields(error="run EXAMPLE_TOKEN=made-up-value-0001 failed") == (
+        'error="run EXAMPLE_TOKEN=made-up-value-0001 failed"'
+    )
+    assert bounded("EXAMPLE_TOKEN=made-up-value-0001") == "EXAMPLE_TOKEN=made-up-value-0001"

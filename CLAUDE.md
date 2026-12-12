@@ -73,6 +73,14 @@ The router is the **single chokepoint for every wake**, so it holds the cross-ag
 
 Before changing `pipeline.py`, `scheduler.py`, `concurrency.py`, `coalesce.py`, `breaker.py`, `retry.py`, `Event.stream_key`, a route's coalesce/recheck opt-ins, or the breaker or wake-lane settings, or before adding a route module, invoke the `router-wake-pipeline` skill.
 
+### Log lines are written as they are
+
+Secrets are stopped at two edges and nowhere inside (`constitution.md` → Security and Responsibility). What that means here (#586):
+
+- **Nothing in the router rewrites a log line.** `logfmt`, `claude_stream` and `wake-runner`'s `jq` fallback flatten, quote and cut a line to keep its shape, never to hide what it says. A redaction, a secret-shape rule or a test for either is never added to them.
+- **The router keeps the secrets it holds out of its own output:** `secret.Secret` renders as a fixed mask, and `marker.redact` drops a probe signature. Those two are the whole of it.
+- **The Vector files are the forwarder's edge** (`deploy/hosts/*/vector.yaml`), the one place a log line is redacted. They are frozen: `tests/test_vector_pins.py` holds each to its sha256, and a merge that changes one is installed on that server by the NOC's next tick, so a pin moves only when the issue being worked orders it.
+
 ### Proving the router's own claims — the green-while-absent instrument
 
 A capability that is silently **absent** emits no signal, so the router **emits claims and records the evidence behind them** for the NOC's claims-vs-evidence ledger, and proves the one claim that cannot be looked up by running a probe. *The router emits; the NOC judges — a component never grades its own homework.* The guards that bite silently:

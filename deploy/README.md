@@ -2429,8 +2429,7 @@ Caddy, no database) and has three load-bearing properties:
        gap after a scheme word is crossed whole, so a scheme word ending a line takes the first
        word of the next (`Bearer <LF>word`). It is
        the one rule that reads a header, and it reads every one, wherever another rule's match
-       ends, so `x-api-key: KBearer 'eyJ…'` and `api_key=Bearer "eyJ…"` lose the token. Its pieces
-       are stated once in `tests/bearer_rule.py`.
+       ends, so `x-api-key: KBearer 'eyJ…'` and `api_key=Bearer "eyJ…"` lose the token.
    - **The prefix rules** (`github_pat_`, `gh?_`, `bc_???_`, `bc_uat_`, `bc_isk_`, `sk-`,
      `xai-`, `AIza`, `hf_`, `r8_`, `ste-`, `abl_`, `pplx-`, `tk_`), as **one** alternation, so a word
      one rule kept is never cut by another. The `bc_` rules are the harness's two: any `bc_` +
@@ -2584,368 +2583,45 @@ the whole command line to the journal, and on a telemetry box that ships it. Pas
 > can read — and `python -m basecradle_router probe wake` takes its BCNOC1 marker on **stdin, never
 > argv**. This scrub is the box-wide belt for every *other* program's braces.
 
+**The router writes its lines as they are, and the block below is frozen** (basecradle-router#586).
+A secret is stopped where logs leave the server, here, and nothing before it rewrites a log line
+(`constitution.md` → Security and Responsibility, "Secrets are stopped at two edges"). The scrub
+block in every host's `vector.yaml` stands as it is until the Vector step replaces it on every
+server at once: `tests/test_vector_pins.py` holds each file to its sha256, a merge that changes one
+is installed on that server unattended, and the files' comments still name tests and generators that
+are gone.
+
 **Every credential-named assignment is redacted on the box, in every field, for every writer**
-(basecradle-router#494, @origin's decision recorded on basecradle#877). The print site redacts the
-lines the router renders (#491), and the harness its own; neither can reach a program they do not
-render (Caddy, the ASGI server's access line, a traceback, a shell script, anything else on the box).
-The box is the one place every writer passes, so `ai_scrub` carries the rule too:
+(basecradle-router#494):
 
-- **The definition is the NOC canary's** `credential_assignment` rule, never a list of the box's own:
-  a name is a credential's when it matches
-  `[A-Z0-9_]*(KEY|TOKEN|SECRET|PASSWORD|PASSPHRASE)(_BASE)?=`.
-  `ai_scrub` spells it byte for byte (Rust's regex, under VRL, is linear, so the canary's own spelling
-  is safe), and `tests/test_log_surface.py` holds the VRL to the copy in `tests/conftest.py`
-  (`NOC_CREDENTIAL_ASSIGNMENT`), which the NOC's drift guard holds to the canary (basecradle-noc#1535).
-  @origin widened it on 2026-11-17 (basecradle-noc#1547, basecradle-router#504): a bare `PASSWORD=`
-  is a name, and `_BASE` is the one tail after the word (`SECRET_KEY_BASE=`). Every other tail
-  (`GH_TOKEN_FILE=`, `API_KEY_ID=`, `MAX_TOKENS=`) and a lower-case name are not credential names to
-  the canary, so they are not to the box.
-- **The name stays; the value becomes the box's marker, `'<a value the box redacted>'`.** A value is
-  a **shell word**, read as the print site's `logfmt.redact_credentials` (the reference) reads one
-  wherever a whole line allows: pieces up to a blank, a canary stop (`"`, `,`, `}`) or a record break,
-  each piece anywhere in the word: a backslash escape, a single-quoted, dollar-sign-quoted or
-  backquoted piece, a command substitution, a closed parenthesis, a JSON-escaped `\"…\"`, and every
-  run of bearer scheme words with the token after it (alone in any case, or glued to a value as
-  HTTP spells `Bearer`, in any order: basecradle-router#497). The canary's run crosses a tab, so a
-  scheme word after one is the value's too, with its token (`x<TAB>Bearer …`, `'q'<TAB>KBearer …`,
-  `(a)<TAB>Bearer …`, basecradle-router#502): **a value never ends between a scheme word and its
-  token**, whatever stands before the tab. A backslash right before the tab is its word's last
-  character, since the run crosses the tab. **The fleet's scheme word is any word ending in
-  `bearer`, in any case, glued to anything before it** (basecradle-router#510; basecradle-harness
-  `docs/telemetry.md` → Credential Scrubbing), read as written (`Bear'er'` is none). The print site
-  and the `jq` fallback read every such word into the value with its token: nothing runs after
-  them, so reading it there hands no boundary to another rule. One shape moved with it, stated
-  (decided on basecradle-router#516, 2026-11-19): **a word that holds a credential name after a
-  scheme word only #510 reads** is that scheme word's token, and a name inside it is its text, so
-  the word after the token ships, where the reading before #510's ended the value at the scheme
-  word, read the name as an assignment from inside the word and took the word after it
-  (`A_TOKEN=abc-bearer 'B_TOKEN=x' eyJ… next=1` ships as `A_TOKEN='<a redacted value>' eyJ…
-  next=1`, and `MY_API_KEY=}abc-bearer "DB_SECRET=-"a eyJ… b"` as `MY_API_KEY='<a redacted
-  value>' eyJ… b"`). The word that ships is no credential's value under the fleet's reading, which
-  the harness gave up reading so in 0.198.1, and the same shape after a plain `Bearer` shipped
-  before. The box's credential rule reads only
-  the two forms above, a stated limit below. Each copy reads it its own way, each at least as far as
-  the print site where a regular expression can: the print site (`logfmt._value_end`) walks the
-  words the run reaches; the box reaches the scheme word after any prefix of its closed pieces,
-  none of which can stop inside a quote; and `wake-runner`'s `jq` fallback reads **lead words**
-  (`logfmt._LEAD_WORD`: words whose every piece closes inside the run, built from one spelling,
-  `logfmt.LEAD_OPENERS`), generated by `tests/fallback_rule.py` and held to it byte for byte. A
-  quoted `'a<TAB>Bearer b'` is one word, so it opens no quote that could eat the fields after it. A word after a tab is reached unless it starts at a
-  blank, a `,`, a `}` or a record break (a double-quoted one goes, as parity reads it). A value also
-  goes on into the value of every **credential name it holds outside a quote**
-  (`AUTH_TOKEN=x,DB_PASSWORD=<TAB>…`, `'q'DB_PASSWORD=Bearer …`; basecradle-router#504's review,
-  from basecradle-harness#928): the redactor's next search starts past that name's `=`, so nothing
-  else would read it. A name inside a quote is the quote's text, never an assignment. And a marker
-  where the canary's run would end after it is the whole value, on the box and at the print site
-  alike, so a value redacted twice stays one marker.
-  The print site reads one value; the box reads a whole line, so **no piece ever crosses a bare
-  `"`**, which on a JSON or logfmt line is the line's own (a request's `'` never takes the rest of an
-  access line). Two passes:
-  1. **Quote parity.** Whether a `"` opens a piece or closes the quoted value the assignment sits in
-     (`a="X_TOKEN=" b=1`) is the count of quotes before it in the record, as every fleet consumer
-     reads a line; a journal record is one record, so its quotes may span its lines. A name outside
-     every quote whose word holds a double-quoted piece has the whole word as its value
-     (`X_TOKEN="…"`, `X_TOKEN=abc"d e"`, `X_TOKEN=Y_TOKEN="…"`), scheme words before it included
-     (`X_TOKEN=Bearer "…"`). Every other piece here must close: one left open could reach a later
-     `"` and eat the fields between.
-  2. **The run**, for every other value: a double-quoted value closed on its line before a word's
-     end, whatever the parity, so a stray quote earlier (an inch mark, a traceback's `'"'`) never
-     lets a quoted value through; then the word, its pieces allowed to stay open (each to its close
-     or to a bare `"` or a record break).
-
-  **A gap before a value is the value's** (basecradle-router#561), in a second reading beside the
-  first, never in its place: a run of whitespace or control characters, line breaks included,
-  after a name's `=`, an inner name's `=` or a scheme word is read past, and the value after it is
-  taken with it, so the marker stands directly after the name
-  (`A_TOKEN=<NEWLINE>value` ships as `A_TOKEN='<a value the box redacted>'`), the one place the
-  NOC counts it. The gap is Unicode's whitespace and its `Cc` category, one set in every engine
-  (`logfmt.VALUE_GAP_RANGES`). A word of prose after `NAME= ` is the accepted cost; a credential
-  written in full is not. An inner name's gap is read only after pieces the run reads the same way
-  open or closed (no bare `$` or `(`, no escaped `"`), since leftmost-first keeps the first reading
-  that matches, not the longest, and a gap read after any piece let a shorter reading win.
-  A marker after a gap is kept with its gap, as its source wrote it: only the box's own marker is
-  written directly after the name, so the count of it stays what a source let through. One
-  exception, as before #561: in the message, a record break right after the `=` gets the box's
-  marker before it from the first reading, whatever follows the break. A gap reading after an
-  empty assignment reads a credential name in the value as an inner name, so
-  `A_TOKEN= B_TOKEN=x` ships as one marker after `A_TOKEN=`.
-  **Why a second reading.** Read in place, a value past a gap consumed a later credential name or
-  label whose own match took more, since leftmost-first keeps the first reading that matches, not
-  the longest, and the box took less than it had: the NOC's differential found it in #562's block,
-  and this repository's found sixteen more shapes. So every rule that anchors a value to a
-  separator keeps its first reading byte for byte and gains a gap reading beside it: in the
-  message, the union of the two readings' spans (the credential rule's two passes, `x-api-key`,
-  `api[-_]?key=`, the bearer header's two readings and the JSON member, with the readings of the
-  block that first read the gap, #562, so the message takes what either block before took). In
-  every other field the credential rule's gap reading runs after the first, on what the first
-  left, and only writes a marker over it, so that field takes at least what the first reading did.
-  The first reading in every other field is the one before #562 with three changes, each leaving a
-  value to the gap reading: no marker before a record break; none over a value of gap characters
-  alone; and none over a value the gap reading reaches farther from the same `=` (a value the first
-  reading cuts short before an inner name's gap, `A_TOKEN=aB_TOKEN= value`), unless the gap
-  reading ends at a name's `=` whose value it has not read, since the pass after would take that
-  name and leave its value. Only a field's first 64 values are read for it, so
-  a field however long costs a bounded time; past them it is read as before this rule (a value the
-  box has already written as its own, a quoted one, is never one of them). That check reads the gap
-  reading within a window of 4,096 bytes (VRL counts bytes; the print site's is 4,096 characters, so
-  on multi-byte text the box's reads less), which starts past the gap at the first
-  reading's end however long it runs (basecradle-router#566, as the print site's has since #567), so
-  a gap longer than the window never hides the value after it (`A_TOKEN=aB_TOKEN=`, 5,000 blanks,
-  then the value).
-  **The box writes its marker whole, or not at all** (basecradle-router#566). In every other field
-  the gap reading runs on what the first reading left, and that text holds the first reading's own
-  markers. A quote the gap reading opened before a name could close on a marker's opening `'` and
-  end its span inside the marker, which then shipped cut (`DB_SECRET='<a value the box redacted>'
-  value the box redacted>' …`), breaking the NOC's count of the box's marker, whose bytes are a
-  contract (Part 5). So until a field is done, both readings write one character where the box's
-  marker goes, U+FDD0, a noncharacter Unicode reserves for a program's own use. Every later reading
-  reads that character as one whole piece of a word, as the message's pass never reads its own
-  output. At the field's end each one left becomes the marker, and one a later reading took goes
-  with that reading's span. A marker a source wrote is read as it always was. A field that already
-  holds U+FDD0 is read with the marker itself, as before this change. The print site and
-  `wake-runner`'s `jq` fallback write their own marker whole the same way (basecradle-router#578):
-  their first reading writes U+FDD0, their gap reading writes the marker over it where it stands, as
-  over a marker it keeps, and takes it whole into any value that runs over it, and a text that
-  already holds one is read with the marker itself. The fallback's first reading also leaves to its
-  gap reading every value that reading reaches farther, read within the print site's window
-  (`FARTHER_WINDOW`, basecradle-router#578); before, a value past an inner name's gap or a scheme
-  word's shipped (`A_TOKEN=x,B_TOKEN=<TAB> value`). jq 1.7 compiles a pattern for every match, so
-  each value a gap follows costs it a compiled gap reading: 40,000 short assignments in one reply
-  take 15 to 19 seconds a pass, where they took 3 to 5, and every reply is read in two passes
-  (below), so 28 to 32 seconds in all. That cost is linear, and it is paid only after the
-  translator has died. Of 152,082 texts in the differential, 1,100 ship less than before and three
-  ship more, stated and pinned (`tests/test_wake_runner_stream.py` `_FARTHER_COSTS`). In two the
-  token is one the print site ships too, a scheme word's token a record past it. In the third the
-  fallback's quotes, one level deep and never across a record break, end at the break a value the
-  translator's quote carries on.
-  An empty value (nothing but a gap to the record's end) is left as it is, except right before a
-  record break: the canary's run crosses a break, so the marker stands between the `=` and the
-  break, and nothing is taken.
-  **The patterns are generated.** VRL composes no pattern from parts, so each host's file spells
-  every piece out many times; `tests/credential_rule.py` writes each piece once, with what it reads
-  (the fleet's scrub block, `tests/scrub_block.py`, carries the same two patterns for the message),
-  writes the block into every host's file (`uv run python tests/credential_rule.py`), and the tests
-  hold every host's block to it byte for byte. Change the rule there.
-  **Where the box reads less than the print site, by design** (each named and pinned in
-  `tests/test_vector_unit.py`): the close of the quoted value an assignment sits in, a `,` or `}`, a
-  record break, and a single-quoted piece meeting a bare `"` all end a value; a substitution is read
-  one level deep, with no quote tracked inside it; a bare `(` left open is an ordinary character;
-  `\"` opens a JSON-escaped piece even where no close follows at a word's end (the print site, since
-  basecradle-router#580, opens one only where it closes there, at any of the fleet's depths, and
-  only where it holds nothing a shell word opens on, so a value is never shorter than its shell
-  reading; elsewhere it reads a literal quote, as a shell does. Its two readings are made twice
-  on every text, once as now and once as `main` made them before basecradle-router#578, without
-  the piece and with the marker written where it stands, and every character either pass hides is
-  hidden, in the print site and in `wake-runner`'s `jq` fallback alike, so the redaction never
-  keeps a character `main` took: a value the piece lengthens goes on after the piece's close as a
-  shell word and can open a quote over a later name, as in `A_TOKEN=\"a b\",'B_TOKEN=' K9…`, and
-  the marker written whole closes no quote the gap reading opened before a name, as in
-  `A_TOKEN=<TAB> 'q B_TOKEN=x C_TOKEN=<LF>K9…`, and in each that name's value shipped. Every reply
-  is read twice: the print site takes twice its time, 0.55 s for 40,000 assignments); and a tab is part of a
-  word, as it is of the canary's run, where the print site crosses one only after a lead word (so
-  after a quoted value holding a blank, the box takes the word after the tab, and a double-quoted
-  value glued after a tab goes with the word by parity). A
-  bearer token is a value like any other, so a `,` or `}` inside one ends it too. One shape both
-  over-read: an empty assignment closing a quoted value, followed by a field whose own value begins
-  with a blank (`a="X_TOKEN=" b=" y"`), loses that field. The print site over-reads one more, which
-  the box reads by parity: a name whose `=` closes a JSON string (`{"sig":"dGVzdKEY=","b":"x y"}`,
-  base64 padding after a bare `KEY` since #504), where its shell reading opens a quote at the `"`.
-  **The five limits stated on basecradle-router#510 are closed** (basecradle-router#516). Each came
-  from rules running one after another, so a rule that read into another rule's text consumed that
-  rule's label and left its value to no rule. Under the union each rule reads the line as it came:
-  a value ending in any word the fleet reads as a scheme word loses the token after it, a value
-  may open at a `,` or a `}` (a third reading of the run, for the message alone, which also reads a
-  `${…}` piece), the assignment rule reads an `api_key=` inside an `x-api-key` header, an
-  `api_key=` value opens at a quote escaped to any depth, and a piece left open before a scheme
-  word is read both ways. `tests/test_vector_unit.py` (`_LIMIT`) pins each line with what the box
-  ships now. One shape of the first stays, stated: a value whose token opens otherwise than a
-  bearer token of the box's does (`=`, `(`, a tab) after a scheme word only #510 reads ships
-  that token on the box (`A_TOKEN=abc-bearer =eyJ…`), since the credential rule reads a scheme word
-  only as HTTP spells it and the bearer rule a token only from a token character, a quote, a
-  substitution or an escape after blanks; the print site, and the harness on #514's reading since
-  0.198.3, take it. Every field but the message is read by the credential rule alone, so there its
-  own first two limits stand: a value ends at a scheme word it reads only as HTTP spells it, and
-  never opens at a `,` or a `}`.
-  **The credential rule's own two passes stay one rule.** Its run reads the parity pass's output,
-  where each value the parity pass took stands as the box's marker (the marker and what is glued to
-  it are read as one word), and the union carries that reading as it is: the run over the parity
-  pass's output, its spans mapped back to the message. A merged span that holds a credential value
-  and ends inside a word reads on once more, as a value whose first piece is the marker (the
-  harness's `_past_marker`), whichever rule's span starts it (an `api_key=` gap reading on into a
-  credential assignment, basecradle-router#561), as does every credential span at its own end.
-  **Four properties hold by seeded fuzz in CI** (and over 30,000 lines each when this was
-  written): the canary reads nothing the box ships; no credential-named assignment the rule leaves
-  is followed by a value, by the rule's own reading of quotes; a quoted value closed before a word's
-  end goes whatever junk came before it, which holds that reading to account; and, on every
-  construct the two read alike, the box never leaves more of a fabricated secret than the print
-  site does. The print site holds a fifth by its own fuzz: every bearer header the fleet's
-  definition builds from words of closed pieces, in every credential-named context, loses its token
-  (basecradle-router#510).
-  **A standing differential holds the box and the print site to the harness**
-  (basecradle-router#516). `tests/scrub_differential.py` reads every fuzzed text three ways: the
-  box's `ai_scrub` on the boxes' Vector, the print site, and the harness's own scrub at the release
-  the fleet runs (its published wheel, pinned by version and checksum and fetched in CI, never a
-  locked dependency). Its generator is the union of every piece set the suite holds, the NOC's
-  differential (basecradle-noc#1573), the shapes #510's three rounds found, and a credential-named
-  JSON member inside none to six JSON strings. A secret the harness takes and the box or the print
-  site leaves fails CI, unless a row of its table names the text's shape. Each row carries a
-  predicate, a reason, where it is written down (a phrase this file holds, or #516 for a finding),
-  and a fabricated example that must still differ, so a closed row fails
-  until it is removed. Against the previous commit (on a pull request, the base branch's), any
-  secret a host's old `ai_scrub` took and its new one leaves fails, with no table and no row; and
-  so does any the old print site took and the new one leaves, unless a row states the shape (the
-  one above). Run it deeper by hand:
-  `uv run python tests/scrub_differential.py --seed 1 --lines 400000 --base main`, with
-  `VECTOR_BIN`, `HARNESS_WHEEL` and `HARNESS_PYTHON` set (`--help`). Move its pin with the fleet's
-  harness roll. `tests/scrub_compare.py` (standard library only) reads two configs over a server's
-  own journal as counts
-  (`journalctl -o json | python3 -I tests/scrub_compare.py counts OLD.yaml NEW.yaml`):
-  records read, records the two write differently, records whose candidate output holds eight
-  characters `main`'s redacted, and records whose message `main` leaves JSON and the candidate does
-  not; `--where` adds each counted record's position, never its text.
-- **The fleet's scrub is one block, copied by bytes** (basecradle-router#516). Pass 1 reads only
-  `.message` and the parameter lines just above it, and leaves the scrubbed message in `msg`, so
-  every host that runs it (these three, the NOC's `noc_scrub`, the web hosts' `web_scrub`) carries
-  the same bytes between `THE FLEET'S SCRUB, PASS 1` and its end, which one sha256 holds
-  (`tests/scrub_block.py` `BLOCK_SHA256`), plus its own parameters: `scrub_bearer_least` (the
-  shortest bare bearer token taken; any length here, 8 on the web hosts), `scrub_vendor_keys` (the
-  vendors' prefix rules beside the GitHub and BaseCradle ones), `scrub_heartbeat_to_quote` (a
-  heartbeat URL ends at a `"`; `true` here and on the web hosts, whose request lines are JSON with
-  a path a caller chose, Caddy's access lines on these three included, so a path that holds
-  `/heartbeat/` never takes the rest of its line and the request's own fields with it, an escaped
-  quote included, and one with a scheme is redacted from the scheme on even with nothing after
-  `/heartbeat/`, so its userinfo never ships; `false`, for a host with no request lines, lets the
-  run take the `"` and puts a kv value's closing quote back), `scrub_longest` (the longest
-  message read, 1 MiB) and `scrub_most` (the most spans one message may hold, 1,024). A pattern is
-  a literal in VRL, so the heartbeat parameter chooses between two statements in the block. **At
-  `true` a secret glued to a heartbeat URL past its closing quote is no longer the URL's**
-  (`url="…/heartbeat/K9"eyJ…`): the `\S` run took it with the quote, and now what is glued past
-  the quote ships unless another rule reads it (decided on #516, 2026-11-19, for the request lines'
-  sake). **A heartbeat URL whose slashes are JSON-escaped (`\/heartbeat\/`, as PHP's
-  `json_encode` writes it) is read by neither value**, and its token ships; no writer in the fleet
-  escapes a slash. Generated by `uv run python tests/scrub_block.py`; `tests/test_log_surface.py`
-  holds every host's copy to it.
-  **It fails closed:** no call in it can raise, and a pass that cannot vouch for its output (an
-  offset that does not fit the text, a message past `scrub_longest`, more spans than
-  `scrub_most`) ships `[REDACTED_A_LINE_THE_BOX_COULD_NOT_SCRUB]` in place of the message, never the
-  message as it came, its identifier and writer check unchanged (`tests/test_scrub_block.py`
-  forces each). It reads the message through one lossy reading first, each byte that is not UTF-8
-  one U+FFFD as the box always shipped it, so every offset counts the bytes the rebuild cuts. The
-  bounds keep the pass linear in the line: VRL copies the span object on every write, so their
-  number is capped, and once the pass has failed no rule does more than scan; journald's own stream line is 48 KiB by default
-  (`LineMax=`), so `scrub_longest` binds only a message a writer sends whole through the native
-  protocol.
-- **A credential-named JSON member loses its value** (decided by @origin on basecradle-router#516,
-  2026-11-19), a rule of the block: a string value of a member named exactly `api_key`, `apikey`,
-  `access_token`, `refresh_token`, `client_secret`, `password`, `secret` or `authorization`, in any
-  case, with `-` or `_` or nothing between its words (never a bare `key` or `token`, and never a
-  name that only holds one: `my_password` keeps its value). The name stays, and the value becomes
-  the box's marker, `'<a value the box redacted>'`, to the JSON string's close, which stays, so the
-  line stays JSON: `{"password":"…","n":1}` ships as `{"password":"'<a value the box
-  redacted>'","n":1}`. The colon reads the gap on either side of it (whitespace or control
-  characters, basecradle-router#561), so an escape or a NUL before the value's quote never leaves
-  the value. The member's quotes may be escaped at any depth, its three at the same one:
-  unescaped the value is read as JSON reads a string, and inside one to five JSON strings a quote
-  behind a longer run of backslashes than the opener's is the value's own; at any other depth the
-  value ends at its first quote. A value that is a marker already (the box's, the print site's, the
-  harness's `[redacted]`) is left as it is. The message is read so; every other field, by the
-  credential rule alone. No scrub in the fleet had this rule (a shapeless secret in a JSON member
-  shipped everywhere); the harness has carried it since 0.198.4 (basecradle-harness#943), the same
-  eight names, and the standing differential holds the box to it. The two read a value's end alike
-  but in three shapes: deeper than five strings the box's value ends at its first quote, where the
-  harness reads the close at any depth; a quote behind a shorter run than the opener's, the close
-  of a string the member sits in and so a line no encoder wrote, ends the box's value, where the
-  harness reads on to a quote its own run closes, into the field after it; and a raw control
-  character, which no JSON string holds, ends the harness's value and not the box's.
-- **A private key's armor goes whole, whatever names it** (basecradle-router#573), a rule of the
-  block, to the fleet's one definition: basecradle-harness `docs/secret-shapes.md` →
-  `private_key_armor` (v0.221.0, basecradle-harness#1039, for basecradle#934; read through JSON's
-  escapes at v0.223.0, basecradle-harness#1053, basecradle-router#576). Before it no scrub in
-  the fleet had the rule: a PEM body on a flattened journal line, its line breaks escaped, passed
-  every rule unless a credential's name stood in front of it. An armor line is `-----BEGIN ` or
-  `-----END `, a label ending in `PRIVATE KEY` or `PRIVATE KEY BLOCK`, and `-----`; a public key's
-  and a certificate's armor are never taken. Three readings, on raw and escaped line breaks alike:
-  **closed**, a BEGIN line to the first END line after it, whole, whatever stands between them,
-  when it ends within 16,384 characters and no other BEGIN line comes first; **never closed**, the
-  BEGIN line, up to eight header lines (`Proc-Type:`, `DEK-Info:`, `Comment:`, `Version:`, `Hash:`,
-  `Charset:`, `MessageID:`, taken only when a body line follows them) and each following line of at
-  least 16 base64 characters; **never opened**, the END line, the line beside it of any length (and
-  beside an OpenPGP checksum, the line before it too) and each line of at least 16 before them, back
-  no further than 16,384 characters. Each takes the escaped line breaks right after it, so inside a
-  JSON string the marker stands before the closing quote. **Through JSON's escapes** (v0.223.0,
-  #576; #573 found the two shapes the first release read short): a body character is a base64
-  character or a `/` written escaped after any number of backslashes (`\/`, as PHP's `json_encode`
-  writes every `/` by default), counted once, its backslashes with it; a separator is a gap
-  character or `\n`, `\r`, `\t` or `\f` after any number of backslashes, never `\b`; both hold
-  forward and back, so a key a PHP sender wrote and cut before its END line goes whole. A line read
-  back never starts inside a JSON escape, right after a backslash or right after a `\u` and up to
-  three hexadecimal digits, so the marker never leaves a lone backslash and the line stays JSON:
-  `x\t`, `\u00e9`, `\b` and `\"` before a body are kept whole. Every run of backslashes is read
-  alike, without parity, so after an escaped backslash (`\\MIIE…`) the body's first character is
-  kept, the definition's stated cost. The check reads up to five characters before the reach, as
-  context only, so a key read back to its full reach never splits an escape at its edge
-  (`x\[REDACTED_PRIVATE_KEY]`, true of the first release). No field of the definition moved, so a
-  comparison of its fields reads v0.223.0 as unchanged: the change is in the readings. The span
-  ships as `[REDACTED_PRIVATE_KEY]`, or as the credential's marker, the name kept, where it starts
-  where a credential-named value does (`PRIVATE_KEY="-----BEGIN …`). The definition's stated costs
-  are the
-  box's: prose that quotes a BEGIN and an END line loses what stands between them, a BEGIN line
-  quoted alone loses itself and each run of 16 or more base64 characters after it, and a lone END
-  line loses itself and the word before it. Not matched, as the definition states: an armor with
-  four dashes, a URL-encoded one, a PEM encoded again as base64. The reach is in characters, as the
-  definition's is, though VRL counts bytes: the closed reading counts the characters of the armor it
-  found, and the reading back starts its window 16,384 characters before the END line. The patterns
-  hold no lookaround and no backreference, so RE2 reads them as VRL does. Each BEGIN and END line
-  is recorded before it is read, and past `scrub_most` of either the pass fails closed; each reading
-  reads its text in windows of 4 KiB, then 64 KiB, then the rest, the next only while what the last
-  holds could still be read on, so a reading costs about the armor's own length (the worst shape
-  measured, a 1 MiB message of BEGIN lines whose header values hold the next, 1.7 s on Vector
-  0.61.0, M1). `tests/armor_rule.py` states the definition twice, line by line in Python and as the
-  box's patterns; `tests/test_armor_rule.py` holds the box to the Python reading byte for byte, on
-  the standing differential's stream of armors and on the shapes at the readings' edges, and the
-  Python reading matched the harness's own `_armor_spans` at v0.221.0 on 20,004 texts (#573) and at
-  v0.223.0 (`ca91da6`) on 108,212 (#576), 31,918 of which v0.223.0 reads otherwise than v0.221.0.
+- **The name stays; the value becomes the box's marker, `'<a value the box redacted>'`.** A name is a
+  credential's when it matches `[A-Z0-9_]*(KEY|TOKEN|SECRET|PASSWORD|PASSPHRASE)(_BASE)?=`. Every
+  other tail (`GH_TOKEN_FILE=`, `MAX_TOKENS=`) and a lower-case name are not. The value is the shell
+  word after the `=`, its quoted pieces and its bearer token with it, ending at a blank, a bare `"`,
+  a `,`, a `}` or a record break; a run of blanks or control characters before it goes too (#561).
+  Any value is taken, whatever it holds. A value that is a marker already is left as it is.
 - **Every field, because a writer chooses far more of the record than its message:** the identifier,
-  the `CODE_*` fields, any field it names itself (journald's native protocol takes any upper-case
-  name), and, by the binary it runs and the name it gives its process, `_EXE` and `_COMM`. The rule
-  runs over every string in the event, a field sent more than once (a list) included, and a field whose
-  own name is a credential's (`DEPLOY_API_KEY` sent as a journal field) ships the marker as its whole
-  value (each of a list's), unless the value is empty or a marker already, so a source that sent its
-  own redaction is never counted as a leak. A number or a timestamp cannot carry one. `_CMDLINE` is deleted outright (above).
-- **It runs first**: after the `sudo`/Vector drops and the `_CMDLINE` deletion, before every
-  token-shape rule and before the writer check. Before the shape rules, so each value is read as its
-  writer wrote it and every credential-named assignment carries the one marker (after them,
-  `X_API_KEY=…` shipped as `X_apiKey=[REDACTED]` and `AUTH_TOKEN=Bearer …` as `AUTH_TOKEN=Bearer
-  [REDACTED]`, which nothing counts). Before the writer check, so a line marked `UNVERIFIED` is redacted
-  exactly as an unmarked one.
-- **A value the print site redacted passes untouched.** The print site's marker is `'<a redacted
-  value>'`, a source doing its job, and the box leaves it, and its own marker, as they are wherever the
-  canary's run would end after it, which is where both redactors end every value (anything glued to a
-  marker is read as a value with it, and goes): the
-  `api[-_]?key=` rule keeps both too (before #494 it read the print site's `'<a` as a value and shipped
-  `ANTHROPIC_apiKey=[REDACTED] redacted value>'`). Both markers are one shell word with a space at
-  their fourth character, so the canary reads `'<a` after the `=` and never matches.
-- **The marker is the NOC's counter, and it is stable.** The NOC counts `'<a value the box redacted>'`
-  per writer (identifier and host) as the signal that a source let a value through (basecradle-noc#1535).
-  Its bytes are a contract: a change to them, here or in any host's file, is a change to the NOC's
-  metric and moves only with it. It appears wherever the value stood: in `message`, and in any other
-  field that carried one (a credential-named field is the marker alone). An identifier that carried
-  one ships with the marker in `SYSLOG_IDENTIFIER` and in the `[identifier]` prefix alike, so read the
-  writer from the field: that prefix then holds spaces, the NOC's record prefix (`[^] ]*`) does not
-  read it as one, and no head on such a line is counted. It is never a fleet identifier, since none
-  holds an `=`. The counted fields of a real
-  line are lower-case names and never touched; `tests/vector/ai_credentials.yaml` pins real lines of
-  the store's grammar, `cached_tokens=` and `cache_write_tokens=` among them, byte for byte.
-- **Cost.** Measured on Vector 0.61.0 (M1, one thread, `stdin` → `ai_scrub` → `blackhole`, 200,000
-  fabricated journald records of 28 fields, the box's measured average): 82,728 records/s before,
-  35,927 after, about 16 µs more per record, nearly all of it VRL walking every field, not the
-  patterns. A field with no `=` skips both passes, one with no `"` skips the parity pass (without
-  that guard the parity pass alone took the rule to 16,345 records/s), and one pattern over the
-  record's field names decides whether any name is a credential's before a second walk. An
-  `ends_with` pre-check on each field name was slower than its one pattern (25,217).
-  `ai.basecradle.com` journals about 179,000 records a day (2026-11-16), so the rule costs a few
-  CPU-seconds a day there. The patterns are linear: `tests/test_vector_unit.py` runs them over
-  200,000-character adversarial texts.
+  the `CODE_*` fields, any field it names itself, `_EXE` and `_COMM`, and each value of a field sent
+  more than once. A field whose own name is a credential's ships the marker as its whole value. The
+  rule runs after the `sudo`/Vector drops and the `_CMDLINE` deletion and before the writer check, so
+  a line marked `UNVERIFIED` is redacted as an unmarked one is.
+- **The message's pass is one block of bytes, the same on every host** (#516), with its parameters
+  above it: `scrub_bearer_least` (the shortest bare bearer token taken), `scrub_vendor_keys` (the
+  vendors' prefix rules), `scrub_heartbeat_to_quote` (a heartbeat URL ends at a `"`), `scrub_longest`
+  (the longest message read, 1 MiB) and `scrub_most` (the most spans one message may hold, 1,024).
+  **It fails closed:** a message past either bound, or one whose spans do not fit the text, ships
+  `[REDACTED_A_LINE_THE_BOX_COULD_NOT_SCRUB]` in place of the message, its identifier and writer check
+  unchanged.
+- **A credential-named JSON member loses its value** (#516): a string value of a member named exactly
+  `api_key`, `apikey`, `access_token`, `refresh_token`, `client_secret`, `password`, `secret` or
+  `authorization`, in any case, with `-` or `_` or nothing between its words. The marker stands inside
+  the JSON string's quotes, so the line stays JSON. In the message alone.
+- **A private key's armor goes whole, whatever names it** (#573, #576), as `[REDACTED_PRIVATE_KEY]`,
+  closed, cut short or missing its first line, on raw and escaped line breaks alike. A public key's and
+  a certificate's armor are never taken. In the message alone.
+- **Cost.** The assignment rule, measured when it was added (#494) on Vector 0.61.0 (M1, one thread):
+  82,728 records/s before it, 35,927 after, nearly all of it VRL walking every field. The patterns are
+  linear: `tests/test_vector_unit.py` runs them over 200,000-character adversarial texts.
 
 > **A merged change to this file is installed unattended, in the same tick that deploys it — but only
 > over a config the NOC itself shipped** (basecradle-noc#677 / #680). The router's own `drift-check.sh`

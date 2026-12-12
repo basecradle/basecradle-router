@@ -34,24 +34,8 @@ NOC_HEAD_POSITION = (
     + "(?:basecradle_router(?:[.][a-z_]+)* )?(?:PROBE )?(?:[^ -~].[0-9;]*m)?"
 )
 
-#: The NOC's log-store canary rule `credential_assignment`, byte for byte as basecradle-noc spells
-#: it (`observability/log-canary.json`, read at d15ab9cc1996e62562c6ecc57877a18ee5f8e02a,
-#: committed 2026-11-28 04:03Z; `docs/observability.md` §10), as @origin widened it on 2026-11-17
-#: (basecradle-noc#1547, basecradle-router#504): a bare word is a name, and `_BASE` is the one tail
-#: after the word; and as the NOC widened it on 2026-11-28 (basecradle-noc#1849, live 04:16Z,
-#: basecradle-router#561): a run of spaces may stand between the `=` and the value, so a writer that
-#: still writes `NAME= value` matches it. The router's redaction (`logfmt.redact_credentials`, #491)
-#: takes its definition of a credential's name from these bytes, and every redaction test uses this
-#: pattern as its oracle. Moving it is a change to the NOC's rule: move it here with it.
-NOC_CREDENTIAL_ASSIGNMENT = (
-    r'[A-Z0-9_]*(KEY|TOKEN|SECRET|PASSWORD|PASSPHRASE)(_BASE)?=[ ]*[^ ",}]{8,}'
-)
-
-#: The box's marker: what `ai_scrub` writes where a credential-named assignment's value stood
-#: (basecradle-router#494), and what the NOC counts per writer as a value a source let through
-#: (basecradle-noc#1535; deploy/README.md → Part 5). Its bytes are that metric's contract: changed
-#: in the hosts' files alone, the count reads zero while the box goes on redacting. The print
-#: site's marker is `logfmt.REDACTED_VALUE`, which the box passes untouched.
+#: The box's marker: what each host's `ai_scrub` writes where a credential-named assignment's value
+#: stood (basecradle-router#494). Those files are pinned (tests/test_vector_pins.py).
 BOX_REDACTED_VALUE = "'<a value the box redacted>'"
 
 #: Model-written text built to pass for the counted heads, every line a well-formed contract line
@@ -89,9 +73,3 @@ def noc_counted_head() -> re.Pattern[str]:
 @pytest.fixture
 def forged_reply() -> str:
     return FORGED_REPLY
-
-
-@pytest.fixture
-def canary() -> re.Pattern[str]:
-    """The NOC's `credential_assignment` rule, the oracle no line this repository writes matches."""
-    return re.compile(NOC_CREDENTIAL_ASSIGNMENT)
