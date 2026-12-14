@@ -834,7 +834,7 @@ follows the same rule: it runs the basecradle cases whenever the fallback is ret
 not, and treats the route as unwired only when the value is absent while the fallback is armed.
 
 Both prefixes are scrubbed from the box's telemetry (each host's `vector.yaml` redacts `bc_isk_…`
-Integration Signing Keys alongside `bc_uat_…` user tokens), so a value that ever reaches a log line
+Integration Signing Keys alongside `bc_uat_…` user tokens), so a value of either format in a log line
 does not reach Better Stack.
 
 The **wake-rate circuit breaker** (issue #110) is the router's cross-agent runaway backstop. The router
@@ -2318,151 +2318,8 @@ Caddy, no database) and has three load-bearing properties:
 
 1. **`journald` → `ai_scrub` → logs sink.** The `ai_scrub` remap **drops** whole events from `sudo`
    (the argv leak path) and from Vector itself (the self-logged-token path), **deletes the
-   `_CMDLINE` field from every event** (below), **redacts the value of every credential-named
-   assignment, in every field, to the box's marker** (below, basecradle-router#494), and **redacts**
-   secret-shaped patterns (`github_pat_…`, `gh[a-z]_…`, `Bearer …`, `…/heartbeat/…`, `bc_uat_…`,
-   `bc_isk_…`, and **provider API keys** — `sk-…` covering the whole
-   `sk-ant-`/`sk-proj-`/`sk-or-v1-` family, plus `xai-…` (its run takes `_` and `-`, as the
-   harness's does, so an xAI management key — `xai-`, five alphanumerics, a `_` or `-`, then an
-   80-character run — is redacted whole, basecradle-router#425), `AIza…`, `hf_…`, `r8_…`; and Steel's
-   `ste-…` keys plus any `apiKey=` query value, since a Steel launcher puts its key on the
-   `wss://connect.steel.dev` URL — basecradle-noc#797; and refuseless `abl_…`, Perplexity `pplx-…`
-   and ntfy `tk_…`, harness 0.185.0's shapes — basecradle-router#421; and any `x-api-key` header
-   value, whatever its shape, since Wiro states none for its key — basecradle-router#423) as
-   defense in depth. The
-   provider-key rules are the belt for the braces (basecradle-router#170): agents run with those
-   keys in their env, and a wake's stdout+stderr now flows into journald (#168) and therefore
-   through here — nothing is *known* to print one, and a traceback that did would otherwise ship
-   it. The drop rules and every redaction shape are NOC's `noc_scrub` plus these additions; do not
-   weaken them.
-   **The redaction is one union: every rule reads the message as it came, and the scrub takes what
-   any of them takes** (basecradle-router#516), with one word rule (basecradle-router#398). The one
-   definition is the harness's: basecradle-harness `docs/telemetry.md` → Credential Scrubbing
-   (`_observability.scrub` and `_is_word`). Each rule records the spans it would take; the spans are
-   merged where they overlap or touch, and the message is rebuilt once, each merged span written as
-   the marker of the rule whose span starts it (a credential value's where its name ends, the name
-   kept). No rule reads another's output, so no rule's value, marker or written-back word is another
-   rule's boundary, which is what cost #510 its three rounds; and no rule takes less beside another
-   than alone. Only the box's rules (a subset of the harness's shapes), minimum lengths and labels
-   differ from the harness's. The block is the fleet's scrub (below).
-   - **The literal rules** — the heartbeat URL, the `x-api-key` header, `api[-_]?key=`, a key in a
-     URL's query, and bearer — each take what they match. A prefix rule can no longer take one's
-     label, as `sk-` once took `api-key` from `task-runner-pipeline-api-key=abc123secret`: every rule
-     reads the text as it came. The heartbeat rule anchors on
-     the literal `/heartbeat/`, as the harness's does, so a URL logged without its scheme
-     (`curl uptime.betterstack.com/api/v1/heartbeat/SECRET`) is redacted too, its host left in place
-     since it is not the secret. A URL with a scheme is still taken from the scheme on, so userinfo
-     (`https://john:…@host/…`) never ships. Its match runs to the end of the space-free run, a
-     scheme word ending it included, and the bearer rule takes the token after that word from the
-     text as it came, so compact JSON (`…/heartbeat/K9","auth":"Bearer eyJ…`), a query value
-     (`…&access_token=Bearer eyJ…`) and `…&auth=xBearer eyJ…` lose the token and no byte of the URL
-     ships (basecradle-router#402, #507). That is this repository's hosts' reading; a host that
-     sets `scrub_heartbeat_to_quote` (the web hosts) ends the run at a `"` instead (the block's
-     parameters, below). A kv value's closing quote ending that run (a `"`
-     followed by the next `key=`, the line's end, or a colour reset) stays out of the span
-     (basecradle-router#423, the
-     harness's `_CLOSING_QUOTE`), so `url="…/heartbeat/K9" next=1` ships as
-     `url="[REDACTED_HEARTBEAT_URL]" next=1`, a line a kv parser still reads. The URL is always
-     redacted, even a quoted `/heartbeat/` with no secret after it, which the harness keeps: the
-     match from the scheme on is what keeps userinfo from shipping, so the guard only ever restores
-     a quote. The `x-api-key` header rule (basecradle-router#423, basecradle-harness#861) redacts a
-     header value by its name, never its shape — `x-api-key: …`, `"x-api-key": "…"`, escaped JSON,
-     a Ruby `=>`, a `('x-api-key', '…')` tuple, any case, `_` for either hyphen, a quote escaped to
-     any depth (basecradle-harness#935) — and its value reads on through every header whose label
-     it holds, by a repetition in its own pattern, as the harness's `_x_api_key_spans` does
-     (`x-api-key: "x-api-key": "K9…"`). Its separator reads the gap on either side of it (whitespace
-     or control characters, basecradle-router#561), so `x-api-key:<NUL>"K9…"` loses its value. **A
-     value its label opened with a quote goes to the quote's close** (basecradle-router#564), in a
-     reading beside the rule's own: `x-api-key: "K9abc K9def"` ships as `x-api-key: [REDACTED]"`,
-     where the value's run alone stopped at its first blank and shipped `K9def"`. The same reading
-     serves `api_key="…"` and `api_key='…'`. The close stays, as the rule's own reading leaves it,
-     so a JSON string the value stands in keeps its own quote. A close stands at a word's end (a
-     blank, `,`, `}`, `)`, `]`, `;`, a record break or the text's end after it, and after any close
-     but a raw `"`'s also a `"` or a backslash, a JSON string's end), so `{"m":"api_key='K9a K9b'"}`
-     and `Client(api_key='K9a K9b')` go whole, and a quote that ends a logfmt value, raw or escaped,
-     never opens one that takes the next field (`msg="set api_key=" next=1`). A quote escaped at any
-     depth closes only at its own depth, the opener's run of backslashes and no other, so a deeper
-     quote is the value's; it never crosses a bare `"`. A quote left open is read as before, to its
-     first blank. **An `api_key=` value that opens with a closed `${…}` goes whole**
-     (basecradle-router#564), the expansion and the rest of its word, in a fourth reading beside the
-     rule's own, as the credential rule's wide run reads one: `api_key=${DEFAULT K9…}` ships as
-     `apiKey=[REDACTED]`. The credential rule never reads it, because `api_key` is lower case. The
-     harness's own rules ship both tails today (`[redacted] K9def"`), so here the box takes more
-     than the definition does. The assignment rule's value may open with a `"` or a quote escaped to
-     any depth (`api_key=\"K9…\"`, basecradle-router#515), a bearer header glued to it
-     (`api_key=KBearer eyJ…`) goes with it (basecradle-router#423, basecradle-harness#866), it reads
-     on through every `api_key=` label it holds, so each label's value is read, and it takes a
-     backslash only before another character of the value, never before the quote it escapes, so a
-     value inside a JSON string keeps its line JSON. Each label's value reads past a gap after its
-     `=` (whitespace or control characters, line breaks included, basecradle-router#561), taken with
-     it. **A key in a URL's query** (`?token=`, `&key=`, `?access_token=`, `?api_key=`, any case;
-     basecradle-router#516, the harness's `_QUERY`, the web hosts' rule) loses its value to the next
-     `&`, blank or `"`, the label kept (`?token=[REDACTED]`). It reads no gap after its `=`
-     (basecradle-router#561, named): a URL holds no blank, so text after one is not that query's,
-     and a gap there let the value swallow the next `?token=` label and leave its value.
-     (`?api_key=` holds the `api[-_]?key=` label, so that rule reads the gap after it.)
-     - **The bearer header's token is taken whole, quoted or not, and a run of scheme words goes
-       with the token after it** (basecradle-router#507, the harness's definition from
-       basecradle-harness#929). The scheme word is `bearer` in any case, glued to anything before
-       it, followed by a gap (whitespace or control characters, line breaks included,
-       basecradle-router#561: wider than the harness's whitespace, so an escape or a NUL never
-       leaves a token); the token is a run of `[A-Za-z0-9._~+/-]` (any length on the box;
-       the source needs eight), or the whole shell word a quote, a dollar-sign quote, a backquote or
-       a substitution opens (to its close, or its line's end when it never closes) and what is glued
-       after it, or an escaped quote and the rest of its word; while the word read as the token ends
-       in `bearer`, the next word is the token in its place. So `Bearer 'eyJ…'`, `Bearer "eyJ…"`,
-       `Bearer Bearer 'eyJ…'` and `Bearer x.Bearer 'eyJ…'` lose the token, where the box once
-       shipped it, and `Bearer token missing` ships as `Bearer [REDACTED] missing`. The rule is the
-       harness's stated minimum for a server and one thing more: a word ending in a scheme word is
-       any word the rule reads as a token, so one opening with a quoted piece, closed or left open,
-       or an escaped quote hands on to the next word (`Bearer \"Bearer eyJ…`, and `Bearer 'q'` with
-       a backquote and `Bearer eyJ…` glued after it, where under the minimum that word was the token
-       and the token after it shipped). **It is read two ways, and the scrub takes the union**
-       (basecradle-router#516): the header above, and a shell-word reading whose token is the whole
-       shell word a quote opens, to its close, its line's end or the line's next bare `"` (no piece
-       but a double-quoted one crosses one), and whose middle words' pieces all close, so a token
-       whose quote never closes runs on rather than ending at a scheme word inside it
-       (`Bearer 'q KBearer x eyJ…`). Each reading takes what the other misses; a substitution is
-       read one level deep in both. **Every record break ends a bearer token on the box**, as it
-       ends a credential's value, where the source's opened word runs on through a `\r`, a NUL or a
-       U+2028 outside a quote (`Bearer `q`<CR>eyJ…` keeps `eyJ…`; basecradle-router#516), though the
-       gap after a scheme word is crossed whole, so a scheme word ending a line takes the first
-       word of the next (`Bearer <LF>word`). It is
-       the one rule that reads a header, and it reads every one, wherever another rule's match
-       ends, so `x-api-key: KBearer 'eyJ…'` and `api_key=Bearer "eyJ…"` lose the token.
-   - **The prefix rules** (`github_pat_`, `gh?_`, `bc_???_`, `bc_uat_`, `bc_isk_`, `sk-`,
-     `xai-`, `AIza`, `hf_`, `r8_`, `ste-`, `abl_`, `pplx-`, `tk_`), as **one** alternation, so a word
-     one rule kept is never cut by another. The `bc_` rules are the harness's two: any `bc_` +
-     three lowercase letters + `_` with a run of eight or more that takes `_` and `-`, tried first,
-     so a key glued onto another (`bc_uat_ABCbc_isk_DEF123`) is redacted whole; then `bc_uat_` and `bc_isk_` with a run
-     of any length. A match is **kept as a word** only when **both** hold: a letter, digit or
-     combining mark, in any script, comes right before it, **and** its run after the prefix holds no
-     digit and no uppercase letter. So `risk-assessment-pending-review` survives, and
-     `密钥sk-ant-api03-…`, `ESC[33msk-…` and `Bearer%20sk-…` are still redacted. Never a left
-     boundary: a serialization glues a key to a letter or digit, and a random key holds a digit or a
-     capital with overwhelming certainty. VRL's regex has no lookbehind, so the rule is a
-     `replace_with` closure that captures the one character before the match and applies both tests.
-   The stated residuals, as the harness's: a glued word whose run holds a digit or a capital is
-   redacted (the scrub errs toward redaction), and a glued key made only of lowercase letters, `_`
-   and `-` is kept. **A narrow run never swallows the head of a key glued after it**
-   (basecradle-router#423, the harness's fix for basecradle-harness#858): every rule whose run
-   lacks `_` or `-` (`github_pat_`, `gh?_`, `bc_uat_`, `bc_isk_`, `hf_`, `r8_`, `ste-`,
-   `abl_`, `pplx-`) first tries a run as short as it can be followed by a whole key by its own rule
-   at this box's minimums, then everything after it in the widest class, so
-   `hf_Ab3…Mntk_q8m…` no longer ships `_q8m…`; a match that took a glued key is never kept as a
-   word. A wide run (`sk-`, `xai-`, `bc_???_`, `AIza`, `tk_`) takes a glued key into its own run,
-   so the word rule reads the two as one: a key glued after a lowercase word holding the prefix
-   is kept only when it too is all lowercase (`maxai-pipeline-tk_abc…`), the glued residual
-   above, and the glued key takes the first key's label. Since `xai-`'s run became wide
-   (basecradle-router#425), a lowercase `xai-` name of 16 or more at a word's start
-   (`xai-compatible-endpoint-v2`) is redacted, as the harness redacts it. That is a negative lookahead written without one, because VRL's regex has none, and it is
-   linear: `tests/test_vector_unit.py` runs the shipped VRL over 200,000-character space-free texts
-   and checks the compiled pattern's headroom under the regex engine's size limit. One residual is the box's own: its pass-1 labels carry capitals (`apiKey=`,
-   `Bearer`), so a long word glued to a pass-1 match is cut by the word rule
-   (`task-runner-pipeline-api-key=…` ships as `ta[REDACTED_API_KEY]=[REDACTED]`). That errs toward
-   redaction, and the secret never ships.
-   `tests/vector/ai_scrub.yaml` asserts the exact shipped bytes, run by `vector test` on the boxes'
-   Vector release in CI.
+   `_CMDLINE` field from every event** (below), and **replaces the known formats of the keys we
+   provision for an agent** with a marker (the format block, below).
    **It also PREFIXES each shipped message with the emitting program's journald identifier**, so a
    Live Tail line reads `[basecradle-router] stage=wake outcome=ok …` or `[basecradle-wake-nova] step
    3/12 …` and says which program on the box emitted it (basecradle-router#170). Doing this in Vector,
@@ -2583,45 +2440,23 @@ the whole command line to the journal, and on a telemetry box that ships it. Pas
 > can read — and `python -m basecradle_router probe wake` takes its BCNOC1 marker on **stdin, never
 > argv**. This scrub is the box-wide belt for every *other* program's braces.
 
-**The router writes its lines as they are, and the block below is frozen** (basecradle-router#586).
-A secret is stopped where logs leave the server, here, and nothing before it rewrites a log line
-(`constitution.md` → Security and Responsibility, "Secrets are stopped at two edges"). The scrub
-block in every host's `vector.yaml` stands as it is until the Vector step replaces it on every
-server at once: `tests/test_vector_pins.py` holds each file to its sha256, a merge that changes one
-is installed on that server unattended, and the files' comments still name tests and generators that
-are gone.
+**The format block is the one place a log line is redacted** (basecradle-router#588; the law is
+`constitution.md` → Security and Responsibility, "Secrets are stopped at two edges"). Nothing before
+it rewrites a line: the router writes its lines as they are.
 
-**Every credential-named assignment is redacted on the box, in every field, for every writer**
-(basecradle-router#494):
-
-- **The name stays; the value becomes the box's marker, `'<a value the box redacted>'`.** A name is a
-  credential's when it matches `[A-Z0-9_]*(KEY|TOKEN|SECRET|PASSWORD|PASSPHRASE)(_BASE)?=`. Every
-  other tail (`GH_TOKEN_FILE=`, `MAX_TOKENS=`) and a lower-case name are not. The value is the shell
-  word after the `=`, its quoted pieces and its bearer token with it, ending at a blank, a bare `"`,
-  a `,`, a `}` or a record break; a run of blanks or control characters before it goes too (#561).
-  Any value is taken, whatever it holds. A value that is a marker already is left as it is.
-- **Every field, because a writer chooses far more of the record than its message:** the identifier,
-  the `CODE_*` fields, any field it names itself, `_EXE` and `_COMM`, and each value of a field sent
-  more than once. A field whose own name is a credential's ships the marker as its whole value. The
-  rule runs after the `sudo`/Vector drops and the `_CMDLINE` deletion and before the writer check, so
-  a line marked `UNVERIFIED` is redacted as an unmarked one is.
-- **The message's pass is one block of bytes, the same on every host** (#516), with its parameters
-  above it: `scrub_bearer_least` (the shortest bare bearer token taken), `scrub_vendor_keys` (the
-  vendors' prefix rules), `scrub_heartbeat_to_quote` (a heartbeat URL ends at a `"`), `scrub_longest`
-  (the longest message read, 1 MiB) and `scrub_most` (the most spans one message may hold, 1,024).
-  **It fails closed:** a message past either bound, or one whose spans do not fit the text, ships
-  `[REDACTED_A_LINE_THE_BOX_COULD_NOT_SCRUB]` in place of the message, its identifier and writer check
-  unchanged.
-- **A credential-named JSON member loses its value** (#516): a string value of a member named exactly
-  `api_key`, `apikey`, `access_token`, `refresh_token`, `client_secret`, `password`, `secret` or
-  `authorization`, in any case, with `-` or `_` or nothing between its words. The marker stands inside
-  the JSON string's quotes, so the line stays JSON. In the message alone.
-- **A private key's armor goes whole, whatever names it** (#573, #576), as `[REDACTED_PRIVATE_KEY]`,
-  closed, cut short or missing its first line, on raw and escaped line breaks alike. A public key's and
-  a certificate's armor are never taken. In the message alone.
-- **Cost.** The assignment rule, measured when it was added (#494) on Vector 0.61.0 (M1, one thread):
-  82,728 records/s before it, 35,927 after, nearly all of it VRL walking every field. The patterns are
-  linear: `tests/test_vector_unit.py` runs them over 200,000-character adversarial texts.
+- **One rule per key format:** a fixed prefix and that key's own alphabet, replaced by a marker. The
+  list is the block itself, in each host's `vector.yaml`. The text around a key (its name, its
+  quotes) stays.
+- **It never guesses.** No rule reads a name, a quote or the rest of a line, so a line no rule matches
+  ships exactly as it came. A key with no fixed format ships as written. That is best effort by
+  design, never a gap to close with a guess.
+- **It reads the message alone.** A message that is not text ships as its JSON text. No rule can fail,
+  and no event is dropped by one.
+- **One block, the same bytes on every host that runs it.** `tests/test_vector_pins.py` holds it to one
+  digest. A new format is one new line, added on every host in the same change. A host not yet moved
+  to the block is held by its file's checksum there instead.
+- `tests/vector/ai_scrub.yaml` asserts the exact shipped bytes, run by `vector test` on the boxes'
+  Vector release in CI.
 
 > **A merged change to this file is installed unattended, in the same tick that deploys it — but only
 > over a config the NOC itself shipped** (basecradle-noc#677 / #680). The router's own `drift-check.sh`
@@ -2721,13 +2556,13 @@ sudo systemctl enable --now vector
 
 In **Better Stack → Live Tail** for **the host's own** source (**"AI"** for `ai.basecradle.com`): (a)
 system/journald logs flow, (b) the router's own daemon/unit logs flow, (c) host metrics populate the
-**"Host (Vector)"** dashboard (source = the host's) — and **zero secret values** anywhere (the scrub is the gate). To test the scrub
-offline, run the suites CI runs, `uv run pytest tests/test_vector_unit.py` with `VECTOR_BIN` pointing at
-the pinned release: it runs `vector test` over every host's shipped file with only the writer map's
-path redirected to a map built from a fabricated box (the real path exists only on a box), as the unit
-runs it. For a one-off line, put the `ai_scrub` VRL in a file and run `vector vrl -i <event.json> -p scrub.vrl -o`,
-with the writer check's block taken out (`vector vrl` has no enrichment tables, so its lookup does not
-compile; `_without_the_writer_check` in that test does exactly this): a
-synthetic `{"SYSLOG_IDENTIFIER":"sudo",…}` event must come back `aborted`, and a message carrying a
-`ghs_…`/`…/heartbeat/…` token must come back `[REDACTED_…]`. Re-test after a reboot:
+**"Host (Vector)"** dashboard (source = the host's), and no key of a listed format stands anywhere (the
+format block is the gate). To test the scrub offline, run the suites CI runs,
+`uv run pytest tests/test_vector_unit.py` with `VECTOR_BIN` pointing at the pinned release: it runs
+`vector test` over every moved host's shipped file with only the writer map's path redirected to a map
+built from a fabricated box (the real path exists only on a box), as the unit runs it. For a one-off
+line, put the `ai_scrub` VRL in a file and run `vector vrl -i <event.json> -p scrub.vrl -o`, with the
+writer check's block taken out (`vector vrl` has no enrichment tables, so its lookup does not compile):
+a synthetic `{"SYSLOG_IDENTIFIER":"sudo",…}` event must come back `aborted`, and a message carrying a
+made-up key of a listed format must come back with its `[REDACTED_…]` marker. Re-test after a reboot:
 `systemctl status vector` active and Live Tail resumes.

@@ -324,13 +324,13 @@ tests:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          . = {"SYSLOG_IDENTIFIER": "basecradle-wake-nova", "_UID": "1000", "message": "ERROR leaked ghp_Fab1catedFab1catedFab1catedFab1cated00"}
+          . = {"SYSLOG_IDENTIFIER": "basecradle-wake-nova", "_UID": "1000", "message": "ERROR leaked bc_uat_Fab1catedKey0Opens9Not"}
     outputs:
       - extract_from: "ai_scrub"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[unverified-basecradle-wake-nova] UNVERIFIED uid=1000 ERROR leaked [REDACTED_GH_TOKEN]")
+              assert_eq!(.message, "[unverified-basecradle-wake-nova] UNVERIFIED uid=1000 ERROR leaked [REDACTED_BC_TOKEN]")
 
   # --- the name a line ships under is the name that was checked ------------------------------------
 
