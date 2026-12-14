@@ -2448,7 +2448,10 @@ it rewrites a line: the router writes its lines as they are.
 
 - **One rule per key format:** a fixed prefix and that key's own alphabet, replaced by a marker. The
   list is the block itself, in each host's `vector.yaml`. The text around a key (its name, its
-  quotes) stays.
+  quotes) stays. Seven prefixes are long enough to be told anywhere, so their keys are replaced even
+  straight after a letter, a colour code or an escape written as text; a word that ends in one and runs
+  on past the floor goes too, an accepted cost. The four short ones (`abl_`, `ste-`, `BSA`, `tk_`)
+  match only at a word's start.
 - **It never guesses.** No rule reads a name, a quote or the rest of a line, so a line no rule matches
   ships exactly as it came. A key with no fixed format ships as written. That is best effort by
   design, never a gap to close with a guess.

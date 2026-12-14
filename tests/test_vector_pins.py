@@ -30,7 +30,7 @@ PINS = {
 MOVED = sorted({path.parent.name for path in HOSTS.glob("*/vector.yaml")} - set(PINS))
 
 #: The sha256 of the approved block: its 19 lines, each ending in a line feed.
-BLOCK = "5382c1700405b5faf17c7afc169d4f930fdf030e6ad12a840960934b160efd74"
+BLOCK = "6ab8e37339121bd26519c89d8b8f990068fbfec32b9a14758b22c97c2b57be06"
 
 #: The kept lines the block stands between. All that is between them is the block.
 BEFORE = '      del(."_CMDLINE")\n'

@@ -8,8 +8,8 @@
 # line no rule matches ships exactly as it came. So the lines that ship are asserted as closely as
 # the keys that do not.
 #
-# Every key is made up and opens nothing: each rule's is exactly its floor long, in its own alphabet,
-# and its near miss is one character short. The lines are written under `caddy`, an identifier no NOC
+# Every key is made up and opens nothing: each rule's is exactly its floor long, in its own alphabet
+# (the xAI management key apart), and its near miss is one character short. The lines are written under `caddy`, an identifier no NOC
 # column trusts, so the writer check leaves them alone; that check has its own suite, ai_writers.yaml.
 #
 # No dollar sign anywhere in this file: Vector interpolates environment variables across a test file
@@ -101,7 +101,7 @@ tests:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "xai-Fab1cated-Key-Opens-Nothing-At-All-Ever-"}
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "xai-Fab1cated-Key_Opens-Nothing_At-All-Ever-"}
     outputs:
       - extract_from: "ai_scrub"
         conditions:
@@ -114,7 +114,7 @@ tests:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "SOME_NAME=xai-Fab1cated-Key-Opens-Nothing-At-All-Ever- \"xai-Fab1cated-Key-Opens-Nothing-At-All-Ever-\" 'xai-Fab1cated-Key-Opens-Nothing-At-All-Ever-' xai-Fab1cated-Key-Opens-Nothing-At-All-Ever- and xai-Fab1cated-Key-Opens-Nothing-At-All-Ever-"}
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "SOME_NAME=xai-Fab1cated-Key_Opens-Nothing_At-All-Ever- \"xai-Fab1cated-Key_Opens-Nothing_At-All-Ever-\" 'xai-Fab1cated-Key_Opens-Nothing_At-All-Ever-' xai-Fab1cated-Key_Opens-Nothing_At-All-Ever- and xai-Fab1cated-Key_Opens-Nothing_At-All-Ever-"}
     outputs:
       - extract_from: "ai_scrub"
         conditions:
@@ -304,150 +304,257 @@ tests:
             source: |
               assert_eq!(.message, "[caddy] SOME_NAME=[REDACTED_BC_INTEGRATION_SECRET] \"[REDACTED_BC_INTEGRATION_SECRET]\" '[REDACTED_BC_INTEGRATION_SECRET]' [REDACTED_BC_INTEGRATION_SECRET] and [REDACTED_BC_INTEGRATION_SECRET]")
 
-  # --- a near miss of each rule ships as it came: a word, a tail one short, a prefix inside a word ---
+  # --- the seven long prefixes: the key straight after a letter, a colour code and a written-out escape ---
+
+  - name: "sk-ant- a key after a letter, a colour code and a written-out escape"
+    inputs:
+      - insert_at: "ai_scrub"
+        type: "vrl"
+        source: |
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "risk-ant-Fab1cated_Key-Opens_ \u{1b}[33msk-ant-Fab1cated_Key-Opens_\u{1b}[0m boot\\nsk-ant-Fab1cated_Key-Opens_\\nnext Bearer%20sk-ant-Fab1cated_Key-Opens_"}
+    outputs:
+      - extract_from: "ai_scrub"
+        conditions:
+          - type: "vrl"
+            source: |
+              assert_eq!(.message, "[caddy] ri[REDACTED_API_KEY] \u{1b}[33m[REDACTED_API_KEY]\u{1b}[0m boot\\n[REDACTED_API_KEY]\\nnext Bearer%20[REDACTED_API_KEY]")
+
+  - name: "sk-proj- a key after a letter, a colour code and a written-out escape"
+    inputs:
+      - insert_at: "ai_scrub"
+        type: "vrl"
+        source: |
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "task-proj-Fab1cated_Key-Opens_ \u{1b}[33msk-proj-Fab1cated_Key-Opens_\u{1b}[0m boot\\nsk-proj-Fab1cated_Key-Opens_\\nnext Bearer%20sk-proj-Fab1cated_Key-Opens_"}
+    outputs:
+      - extract_from: "ai_scrub"
+        conditions:
+          - type: "vrl"
+            source: |
+              assert_eq!(.message, "[caddy] ta[REDACTED_API_KEY] \u{1b}[33m[REDACTED_API_KEY]\u{1b}[0m boot\\n[REDACTED_API_KEY]\\nnext Bearer%20[REDACTED_API_KEY]")
+
+  - name: "sk-or-v1- a key after a letter, a colour code and a written-out escape"
+    inputs:
+      - insert_at: "ai_scrub"
+        type: "vrl"
+        source: |
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "disk-or-v1-Fab1catedKey0Opens9N \u{1b}[33msk-or-v1-Fab1catedKey0Opens9N\u{1b}[0m boot\\nsk-or-v1-Fab1catedKey0Opens9N\\nnext Bearer%20sk-or-v1-Fab1catedKey0Opens9N"}
+    outputs:
+      - extract_from: "ai_scrub"
+        conditions:
+          - type: "vrl"
+            source: |
+              assert_eq!(.message, "[caddy] di[REDACTED_API_KEY] \u{1b}[33m[REDACTED_API_KEY]\u{1b}[0m boot\\n[REDACTED_API_KEY]\\nnext Bearer%20[REDACTED_API_KEY]")
+
+  - name: "xai- a key after a letter, a colour code and a written-out escape"
+    inputs:
+      - insert_at: "ai_scrub"
+        type: "vrl"
+        source: |
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "maxai-Fab1cated-Key_Opens-Nothing_At-All-Ever- \u{1b}[33mxai-Fab1cated-Key_Opens-Nothing_At-All-Ever-\u{1b}[0m boot\\nxai-Fab1cated-Key_Opens-Nothing_At-All-Ever-\\nnext Bearer%20xai-Fab1cated-Key_Opens-Nothing_At-All-Ever-"}
+    outputs:
+      - extract_from: "ai_scrub"
+        conditions:
+          - type: "vrl"
+            source: |
+              assert_eq!(.message, "[caddy] ma[REDACTED_API_KEY] \u{1b}[33m[REDACTED_API_KEY]\u{1b}[0m boot\\n[REDACTED_API_KEY]\\nnext Bearer%20[REDACTED_API_KEY]")
+
+  - name: "pplx- a key after a letter, a colour code and a written-out escape"
+    inputs:
+      - insert_at: "ai_scrub"
+        type: "vrl"
+        source: |
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "xpplx-Fab1catedKey0Opens9N \u{1b}[33mpplx-Fab1catedKey0Opens9N\u{1b}[0m boot\\npplx-Fab1catedKey0Opens9N\\nnext Bearer%20pplx-Fab1catedKey0Opens9N"}
+    outputs:
+      - extract_from: "ai_scrub"
+        conditions:
+          - type: "vrl"
+            source: |
+              assert_eq!(.message, "[caddy] x[REDACTED_API_KEY] \u{1b}[33m[REDACTED_API_KEY]\u{1b}[0m boot\\n[REDACTED_API_KEY]\\nnext Bearer%20[REDACTED_API_KEY]")
+
+  - name: "bc_uat_ a key after a letter, a colour code and a written-out escape"
+    inputs:
+      - insert_at: "ai_scrub"
+        type: "vrl"
+        source: |
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "abc_uat_Fab1catedKey0Opens9N \u{1b}[33mbc_uat_Fab1catedKey0Opens9N\u{1b}[0m boot\\nbc_uat_Fab1catedKey0Opens9N\\nnext Bearer%20bc_uat_Fab1catedKey0Opens9N"}
+    outputs:
+      - extract_from: "ai_scrub"
+        conditions:
+          - type: "vrl"
+            source: |
+              assert_eq!(.message, "[caddy] a[REDACTED_BC_TOKEN] \u{1b}[33m[REDACTED_BC_TOKEN]\u{1b}[0m boot\\n[REDACTED_BC_TOKEN]\\nnext Bearer%20[REDACTED_BC_TOKEN]")
+
+  - name: "bc_isk_ a key after a letter, a colour code and a written-out escape"
+    inputs:
+      - insert_at: "ai_scrub"
+        type: "vrl"
+        source: |
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "abc_isk_Fab1catedKey0Opens9N \u{1b}[33mbc_isk_Fab1catedKey0Opens9N\u{1b}[0m boot\\nbc_isk_Fab1catedKey0Opens9N\\nnext Bearer%20bc_isk_Fab1catedKey0Opens9N"}
+    outputs:
+      - extract_from: "ai_scrub"
+        conditions:
+          - type: "vrl"
+            source: |
+              assert_eq!(.message, "[caddy] a[REDACTED_BC_INTEGRATION_SECRET] \u{1b}[33m[REDACTED_BC_INTEGRATION_SECRET]\u{1b}[0m boot\\n[REDACTED_BC_INTEGRATION_SECRET]\\nnext Bearer%20[REDACTED_BC_INTEGRATION_SECRET]")
+
+  - name: "xai- a management key, its underscore included, goes whole"
+    inputs:
+      - insert_at: "ai_scrub"
+        type: "vrl"
+        source: |
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "key=xai-Fab1c_Ab3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3d next=1"}
+    outputs:
+      - extract_from: "ai_scrub"
+        conditions:
+          - type: "vrl"
+            source: |
+              assert_eq!(.message, "[caddy] key=[REDACTED_API_KEY] next=1")
+
+  # --- a near miss of each rule ships as it came: a word and a tail one short; the four short prefixes
+  # match only at a word's start, so one inside a word or straight after a colour code too ---
 
   - name: "sk-ant- a near miss ships exactly as it came"
     inputs:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "sk-antelope sk-ant-Fab1cated_Key-Opens risk-ant-Fab1cated_Key-Opens_"}
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "sk-antelope sk-ant-Fab1cated_Key-Opens"}
     outputs:
       - extract_from: "ai_scrub"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[caddy] sk-antelope sk-ant-Fab1cated_Key-Opens risk-ant-Fab1cated_Key-Opens_")
+              assert_eq!(.message, "[caddy] sk-antelope sk-ant-Fab1cated_Key-Opens")
 
   - name: "sk-proj- a near miss ships exactly as it came"
     inputs:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "sk-projection sk-proj-Fab1cated_Key-Opens task-proj-Fab1cated_Key-Opens_"}
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "sk-projection sk-proj-Fab1cated_Key-Opens"}
     outputs:
       - extract_from: "ai_scrub"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[caddy] sk-projection sk-proj-Fab1cated_Key-Opens task-proj-Fab1cated_Key-Opens_")
+              assert_eq!(.message, "[caddy] sk-projection sk-proj-Fab1cated_Key-Opens")
 
   - name: "sk-or-v1- a near miss ships exactly as it came"
     inputs:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "sk-or-v10 sk-or-v1-Fab1catedKey0Opens9 disk-or-v1-Fab1catedKey0Opens9N"}
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "sk-or-v10 sk-or-v1-Fab1catedKey0Opens9"}
     outputs:
       - extract_from: "ai_scrub"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[caddy] sk-or-v10 sk-or-v1-Fab1catedKey0Opens9 disk-or-v1-Fab1catedKey0Opens9N")
+              assert_eq!(.message, "[caddy] sk-or-v10 sk-or-v1-Fab1catedKey0Opens9")
 
   - name: "xai- a near miss ships exactly as it came"
     inputs:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "xai-compatible-endpoint-v2 xai-Fab1cated-Key-Opens-Nothing-At-All-Ever maxai-Fab1cated-Key-Opens-Nothing-At-All-Ever-"}
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "xai-compatible-endpoint-v2 xai-Fab1cated-Key_Opens-Nothing_At-All-Ever"}
     outputs:
       - extract_from: "ai_scrub"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[caddy] xai-compatible-endpoint-v2 xai-Fab1cated-Key-Opens-Nothing-At-All-Ever maxai-Fab1cated-Key-Opens-Nothing-At-All-Ever-")
+              assert_eq!(.message, "[caddy] xai-compatible-endpoint-v2 xai-Fab1cated-Key_Opens-Nothing_At-All-Ever")
 
   - name: "abl_ a near miss ships exactly as it came"
     inputs:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "abl_table abl_Fab1catedKey0Opens9 enabl_Fab1catedKey0Opens9N"}
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "abl_table abl_Fab1catedKey0Opens9 enabl_Fab1catedKey0Opens9N \u{1b}[33mabl_Fab1catedKey0Opens9N"}
     outputs:
       - extract_from: "ai_scrub"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[caddy] abl_table abl_Fab1catedKey0Opens9 enabl_Fab1catedKey0Opens9N")
+              assert_eq!(.message, "[caddy] abl_table abl_Fab1catedKey0Opens9 enabl_Fab1catedKey0Opens9N \u{1b}[33mabl_Fab1catedKey0Opens9N")
 
   - name: "pplx- a near miss ships exactly as it came"
     inputs:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "pplx-online pplx-Fab1catedKey0Opens9 xpplx-Fab1catedKey0Opens9N"}
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "pplx-online pplx-Fab1catedKey0Opens9"}
     outputs:
       - extract_from: "ai_scrub"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[caddy] pplx-online pplx-Fab1catedKey0Opens9 xpplx-Fab1catedKey0Opens9N")
+              assert_eq!(.message, "[caddy] pplx-online pplx-Fab1catedKey0Opens9")
 
   - name: "ste- a near miss ships exactly as it came"
     inputs:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "ste-by-step ste-Fab1catedKey0Opens9 taste-Fab1catedKey0Opens9N"}
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "ste-by-step ste-Fab1catedKey0Opens9 taste-Fab1catedKey0Opens9N \u{1b}[33mste-Fab1catedKey0Opens9N"}
     outputs:
       - extract_from: "ai_scrub"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[caddy] ste-by-step ste-Fab1catedKey0Opens9 taste-Fab1catedKey0Opens9N")
+              assert_eq!(.message, "[caddy] ste-by-step ste-Fab1catedKey0Opens9 taste-Fab1catedKey0Opens9N \u{1b}[33mste-Fab1catedKey0Opens9N")
 
   - name: "BSA a near miss ships exactly as it came"
     inputs:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "BSAFE BSAFab1catedKey0Opens9Noth xBSAFab1catedKey0Opens9Nothi"}
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "BSAFE BSAFab1catedKey0Opens9Noth xBSAFab1catedKey0Opens9Nothi \u{1b}[33mBSAFab1catedKey0Opens9Nothi"}
     outputs:
       - extract_from: "ai_scrub"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[caddy] BSAFE BSAFab1catedKey0Opens9Noth xBSAFab1catedKey0Opens9Nothi")
+              assert_eq!(.message, "[caddy] BSAFE BSAFab1catedKey0Opens9Noth xBSAFab1catedKey0Opens9Nothi \u{1b}[33mBSAFab1catedKey0Opens9Nothi")
 
   - name: "tk_ a near miss ships exactly as it came"
     inputs:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "tk_identifier tk_Fab1catedKey0Opens9Nothing7A atk_Fab1catedKey0Opens9Nothing7At"}
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "tk_identifier tk_Fab1catedKey0Opens9Nothing7A atk_Fab1catedKey0Opens9Nothing7At \u{1b}[33mtk_Fab1catedKey0Opens9Nothing7At"}
     outputs:
       - extract_from: "ai_scrub"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[caddy] tk_identifier tk_Fab1catedKey0Opens9Nothing7A atk_Fab1catedKey0Opens9Nothing7At")
+              assert_eq!(.message, "[caddy] tk_identifier tk_Fab1catedKey0Opens9Nothing7A atk_Fab1catedKey0Opens9Nothing7At \u{1b}[33mtk_Fab1catedKey0Opens9Nothing7At")
 
   - name: "bc_uat_ a near miss ships exactly as it came"
     inputs:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "bc_uat_token bc_uat_Fab1catedKey0Opens9 abc_uat_Fab1catedKey0Opens9N"}
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "bc_uat_token bc_uat_Fab1catedKey0Opens9"}
     outputs:
       - extract_from: "ai_scrub"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[caddy] bc_uat_token bc_uat_Fab1catedKey0Opens9 abc_uat_Fab1catedKey0Opens9N")
+              assert_eq!(.message, "[caddy] bc_uat_token bc_uat_Fab1catedKey0Opens9")
 
   - name: "bc_isk_ a near miss ships exactly as it came"
     inputs:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "bc_isk_secret bc_isk_Fab1catedKey0Opens9 abc_isk_Fab1catedKey0Opens9N"}
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "bc_isk_secret bc_isk_Fab1catedKey0Opens9"}
     outputs:
       - extract_from: "ai_scrub"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[caddy] bc_isk_secret bc_isk_Fab1catedKey0Opens9 abc_isk_Fab1catedKey0Opens9N")
+              assert_eq!(.message, "[caddy] bc_isk_secret bc_isk_Fab1catedKey0Opens9")
 
   # --- a line no rule matches ships exactly as it came ---
 
@@ -590,13 +697,13 @@ tests:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          . = {"SYSLOG_IDENTIFIER": "caddy", "message": {"key": "sk-ant-Fab1cated_Key-Opens_", "n": 1}}
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": {"text": "a\nsk-ant-Fab1cated_Key-Opens_", "n": 1}}
     outputs:
       - extract_from: "ai_scrub"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[caddy] {\"key\":\"[REDACTED_API_KEY]\",\"n\":1}")
+              assert_eq!(.message, "[caddy] {\"n\":1,\"text\":\"a\\n[REDACTED_API_KEY]\"}")
 
   - name: "a message that is a list ships as its json text"
     inputs:

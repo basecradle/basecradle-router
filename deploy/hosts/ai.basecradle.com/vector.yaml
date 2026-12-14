@@ -157,17 +157,17 @@ transforms:
       # "best effort by design". One block, the same bytes on every server that runs it: a new
       # format is one new line, added on every server in the same change.
       msg = to_string(.message) ?? encode_json(.message)
-      msg = replace(msg, r'\bsk-ant-[A-Za-z0-9_-]{20,}', "[REDACTED_API_KEY]")
-      msg = replace(msg, r'\bsk-proj-[A-Za-z0-9_-]{20,}', "[REDACTED_API_KEY]")
-      msg = replace(msg, r'\bsk-or-v1-[A-Za-z0-9]{20,}', "[REDACTED_API_KEY]")
-      msg = replace(msg, r'\bxai-[A-Za-z0-9-]{40,}', "[REDACTED_API_KEY]")
+      msg = replace(msg, r'sk-ant-[A-Za-z0-9_-]{20,}', "[REDACTED_API_KEY]")
+      msg = replace(msg, r'sk-proj-[A-Za-z0-9_-]{20,}', "[REDACTED_API_KEY]")
+      msg = replace(msg, r'sk-or-v1-[A-Za-z0-9]{20,}', "[REDACTED_API_KEY]")
+      msg = replace(msg, r'xai-[A-Za-z0-9_-]{40,}', "[REDACTED_API_KEY]")
       msg = replace(msg, r'\babl_[A-Za-z0-9]{20,}', "[REDACTED_API_KEY]")
-      msg = replace(msg, r'\bpplx-[A-Za-z0-9]{20,}', "[REDACTED_API_KEY]")
+      msg = replace(msg, r'pplx-[A-Za-z0-9]{20,}', "[REDACTED_API_KEY]")
       msg = replace(msg, r'\bste-[A-Za-z0-9]{20,}', "[REDACTED_API_KEY]")
       msg = replace(msg, r'\bBSA[A-Za-z0-9]{24,}', "[REDACTED_API_KEY]")
       msg = replace(msg, r'\btk_[A-Za-z0-9]{29,}', "[REDACTED_API_KEY]")
-      msg = replace(msg, r'\bbc_uat_[A-Za-z0-9]{20,}', "[REDACTED_BC_TOKEN]")
-      msg = replace(msg, r'\bbc_isk_[A-Za-z0-9]{20,}', "[REDACTED_BC_INTEGRATION_SECRET]")
+      msg = replace(msg, r'bc_uat_[A-Za-z0-9]{20,}', "[REDACTED_BC_TOKEN]")
+      msg = replace(msg, r'bc_isk_[A-Za-z0-9]{20,}', "[REDACTED_BC_INTEGRATION_SECRET]")
       # PRESENTATION — prefix the message with the emitting program's journald identifier, so a
       # Live Tail line is self-describing: `[basecradle-router] stage=wake outcome=ok agent=… `.
       # Fall back to the process comm, then to "unknown", so a line with no identifier (a kernel
