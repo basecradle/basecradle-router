@@ -2307,8 +2307,10 @@ mirrors the proven, scrubbed config `basecradle-noc` already runs (basecradle-no
 > the source ingest token (~40× — the generated config embeds the token in every component id, and
 > Vector logs component ids constantly), plus a GitHub App token and a heartbeat URL (both from a
 > `sudo` command line — **PAM logs the full argv**). On this box the router escalates every wake via
-> `sudo -> wake-runner`, so the same `sudo` argv path is live here. The scrub below closes the class
-> and is **mandatory before telemetry is enabled** (basecradle#338 class guard).
+> `sudo -> wake-runner`, so the same `sudo` argv path is live here. The `sudo` and Vector drops and the
+> `_CMDLINE` deletion below close those paths and are **mandatory before telemetry is enabled**
+> (basecradle#338 class guard). A GitHub token or a heartbeat URL printed in any other line ships as
+> written: neither is a listed format.
 
 **The config is version-controlled — `deploy/hosts/<fqdn>/vector.yaml` is each host's single source
 of truth** (for example [`deploy/hosts/ai.basecradle.com/vector.yaml`](hosts/ai.basecradle.com/vector.yaml)),
