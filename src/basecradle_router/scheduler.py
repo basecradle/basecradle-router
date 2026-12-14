@@ -281,6 +281,15 @@ class WakeScheduler:
                 self._cv.notify_all()
             self._deliver_queue_change(key, pending, ticket)
 
+    def queued(self, key: str) -> list[Event]:
+        """The deliveries in ``key``'s queue that have not started yet — a snapshot.
+
+        Its running wake is not among them. Read by an operator's discard (#570), to say
+        how many deliveries sit behind that wake, not yet waiting on anything.
+        """
+        with self._cv:
+            return [job.event for job in self._queues.get(key, ())]
+
     def _pending_locked(self, key: str) -> int:
         """This agent's queued jobs plus its in-flight one. Caller holds ``_cv``.
 

@@ -52,6 +52,7 @@ import sys
 
 from basecradle_router import __version__
 from basecradle_router.config import DEFAULT_WAKE_LANES
+from basecradle_router.control import ControlSocket
 from basecradle_router.logfmt import (
     LOG_FORMAT,
     active_synthetic_origin,
@@ -239,10 +240,18 @@ class WebhookServer:
     """An ASGI application wrapping a :class:`~basecradle_router.pipeline.Pipeline`."""
 
     def __init__(
-        self, pipeline: Pipeline, *, prefix: str = WEBHOOK_PREFIX, lanes: int = DEFAULT_WAKE_LANES
+        self,
+        pipeline: Pipeline,
+        *,
+        prefix: str = WEBHOOK_PREFIX,
+        lanes: int = DEFAULT_WAKE_LANES,
+        control_path: str | None = None,
     ) -> None:
         self.pipeline = pipeline
         self.prefix = prefix
+        # The operator's discard (#570) reaches this daemon here, root alone; ``None`` (the
+        # default, and ``BASECRADLE_ROUTER_CONTROL_SOCKET=none``) opens no socket.
+        self._control = None if control_path is None else ControlSocket(control_path, self._discard)
         # The wake scheduler owns the thread pool and the per-agent queues: it runs the
         # pipeline's slow half fairly, one wake in flight per agent, on `lanes` threads
         # (basecradle-router#182). `lanes` is injected from config by the app factory;
@@ -351,6 +360,25 @@ class WebhookServer:
     def _submit_retry(self, agent: Agent, event: Event) -> None:
         """A retry whose time came, onto its agent's queue as a delivery of its own."""
         self._scheduler.submit(agent, event, PipelineResult())
+
+    def _discard(self, agent: str, reason: str, by: str) -> dict:
+        """One ``discard-wakes`` request: the pipeline's act, answered as the command prints it."""
+        report = self.pipeline.discard(agent, reason=reason, by=by, queued=self._scheduler.queued)
+        return {
+            "agent": report.agent,
+            "count": len(report.discarded),
+            "queued": report.queued,
+            "discarded": [
+                {
+                    "delivery": item.event.delivery_id,
+                    "source": item.event.source,
+                    "stream": item.event.stream_key,
+                    "waiting": "pause" if item.paused else "retry",
+                    "attempt": str(item.attempt),
+                }
+                for item in report.discarded
+            ],
+        }
 
     async def drain(self) -> None:
         """Await all queued and in-flight wakes — called on shutdown, and by tests.
@@ -485,11 +513,18 @@ class WebhookServer:
                 # Then fire the retries a previous daemon left waiting (#527), once the
                 # routes a retry's recheck reads are warm. A retry is a delivery again, so it
                 # goes to the scheduler like one.
-                self.pipeline.retries.start(self._submit_retry)
+                # Each paused one polls the wake lock and comes back when it clears (#570).
+                self.pipeline.start_retries(self._submit_retry)
+                # Then open the operator's discard: what it throws away is now armed.
+                if self._control is not None:
+                    self._control.start()
                 await send({"type": "lifespan.startup.complete"})
             elif message["type"] == "lifespan.shutdown":
-                # No retry fires into a pool that is going away; what waits stays on disk,
-                # and the next daemon fires it.
+                # No discard and no retry into a pool that is going away; what waits stays
+                # on disk, and the next daemon fires it.
+                if self._control is not None:
+                    # Off the loop: it waits for the socket's serving thread to finish.
+                    await asyncio.to_thread(self._control.stop)
                 self.pipeline.retries.stop()
                 # Let in-flight wakes finish before we go down, so a deploy/restart
                 # never severs an agent mid-task. (Wakes are unbounded, #389, so the

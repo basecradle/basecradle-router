@@ -25,8 +25,27 @@ agent's queue like any delivery and passes every gate a delivery passes, in the 
 github issue closed in the wait is dropped by its route's recheck. A wake that an operator
 stops ends its schedule, as a stop ends its delivery. A duplicate of a delivery whose retry
 is waiting (two Apps sending one GUID) collapses into that schedule rather than waking into
-the same outage. Under the NOC's wake lock (a converge, or an operator's wake hold) a retry
-never runs and is never dropped: it waits as long as its own step's wait, then tries again.
+the same outage.
+
+**A wake lock pauses; it never drops** (issue #570, ``@origin``, 2026-12-02: "Pause is a
+state. Jobs wait. Nothing is lost."). A delivery that meets a held wake lock, a first wake as
+much as a retry, is *paused* here: it waits in this same schedule, keeps the attempt it was
+(a pause spends none), and runs when the lock clears, removed or expired. The lock is the
+agent's, so the wait is too: **one poll per paused agent**, however many deliveries wait,
+reads the lock every :data:`DEFAULT_PAUSE_POLL` seconds through the guard's non-logging read
+(``held``) and, once it no longer holds, sends every delivery paused for that agent back to
+its queue at once. Until then nothing goes back through the queue: a long hold writes no line
+and records nothing, and a paused delivery is never counted among the router's pending wakes,
+which the NOC's idle waits read. A held lock's own ``expires_at`` bounds the wait; an
+unparseable lock holds until it is fixed or removed (or a reboot clears ``/run``), as it
+always held every wake, and each delivery that meets it says so on its own pause line. No
+timer here gives up on a paused delivery. A success on its stream cancels it like any waiting
+retry, so many deliveries for one conversation during a pause become one wake after it.
+
+**Discard is an action** (:meth:`RetrySchedule.discard`): an operator throws away every
+delivery waiting for one agent, paused and scheduled alike, once. A delivery whose time came
+and that sits in the agent's queue is caught too, by a tombstone its own dispatch reads; a
+running wake never is.
 
 **What this module holds is only what a queue must remember:** which deliveries are waiting,
 which attempt each is on, and when it is due. The pipeline asks it which attempt a dispatch
@@ -77,12 +96,19 @@ RETRY_VERSION = 1
 #: The temp name every write of the file carries in its directory, swept at construction.
 _TEMP_PREFIX = ".wake-retries-"
 
+#: How often a paused delivery reads the wake lock again, in seconds. The lock is a local file
+#: and the read is the guard's own, so a short poll costs nothing and a cleared lock wakes the
+#: agent within it.
+DEFAULT_PAUSE_POLL = 10.0
+
 #: Submit a delivery to its agent's queue; the server binds the scheduler's own submit.
 Submit = Callable[[Agent, Event], None]
 #: Run ``fire`` after ``delay`` seconds, and return what cancels it. A test fires by hand.
 Arm = Callable[[float, Callable[[], None]], Callable[[], None]]
 #: The agent a restored delivery is for now, or ``None`` when the registry has no such agent.
 Resolve = Callable[[Event], Agent | None]
+#: Whether an agent's wake lock still holds, read without a line. The pipeline binds its guard.
+Held = Callable[[str], bool]
 
 
 def _utcnow() -> datetime:
@@ -110,6 +136,31 @@ class Scheduled:
     retry_at: datetime
 
 
+@dataclass(frozen=True, slots=True)
+class Dispatch:
+    """What the schedule knows about a dispatch as it begins (:meth:`RetrySchedule.begin`).
+
+    ``attempt`` is the delivery's attempt; ``paused_at`` is when it began to wait at the wake
+    lock, set only when this dispatch is a paused delivery coming back; ``discarded`` says an
+    operator threw this very dispatch away after it was queued, so it ends unrun.
+    """
+
+    attempt: WakeAttempt
+    paused_at: datetime | None = None
+    discarded: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class Discarded:
+    """One delivery a discard threw away: what it was, and what it was waiting as."""
+
+    event: Event
+    attempt: WakeAttempt
+    paused: bool
+    #: It had been submitted to the agent's queue, and its tombstone ends it there.
+    queued: bool
+
+
 @dataclass(slots=True)
 class _Waiting:
     agent: Agent
@@ -117,8 +168,14 @@ class _Waiting:
     #: The attempt this retry will be when it runs.
     number: int
     retry_at: datetime
+    #: When it began to wait at the wake lock; ``None`` for a retry waiting out its step.
+    paused_at: datetime | None = None
+    #: Waiting on its agent's lock, read by the agent's one poll, with no timer of its own.
+    at_lock: bool = False
     #: Set when its time came and it was submitted, until the dispatch says how it ended.
     due: bool = False
+    #: Set when that dispatch began: a running wake is never waiting, so no discard takes it.
+    running: bool = False
     cancel: Callable[[], None] | None = None
     #: The scheduling dispatch's context, which the retry is submitted in, so a line about it
     #: renders as that dispatch's did. Never persisted: a restored retry renders as itself.
@@ -142,16 +199,26 @@ class RetrySchedule:
         resolve: Resolve | None = None,
         arm: Arm = _thread_timer,
         now: Callable[[], datetime] = _utcnow,
+        pause_poll: float = DEFAULT_PAUSE_POLL,
     ) -> None:
         if any(delay < 0 for delay in delays):
             raise ValueError(f"a retry delay is never negative, got {delays}")
+        if pause_poll <= 0:
+            raise ValueError(f"a pause poll is positive, got {pause_poll}")
         self.path = path
         self._delays = delays
         self._arm = arm
         self._now = now
+        self._pause_poll = pause_poll
         self._lock = threading.Lock()
         self._waiting: dict[tuple[str, str], _Waiting] = {}
+        #: Deliveries a discard caught after they were submitted: their dispatch ends unrun.
+        #: Memory only, by event identity, so a duplicate (a new object) is never caught.
+        self._discarded: dict[tuple[str, str], Event] = {}
         self._submit: Submit | None = None
+        self._held: Held | None = None
+        #: The one lock poll of each agent with deliveries paused at its lock: its cancel.
+        self._polls: dict[str, Callable[[], None]] = {}
         self._write_failed = False
         if path:
             removed = statefile.remove_orphaned_temps(path, prefix=_TEMP_PREFIX)
@@ -167,11 +234,16 @@ class RetrySchedule:
         """How many attempts a delivery gets: the first wake, then one per wait."""
         return len(self._delays) + 1
 
-    def pending(self, agent_key: str, event: Event) -> bool:
-        """Whether ``event``'s delivery is waiting for a retry that is not yet due."""
+    def pending(self, agent_key: str, event: Event) -> str | None:
+        """How ``event``'s delivery waits when it is waiting and not yet due, else ``None``.
+
+        ``"pause"`` for a delivery paused at the wake lock, ``"retry"`` for a scheduled retry.
+        """
         with self._lock:
             waiting = self._waiting.get((agent_key, event.dedup_key))
-            return waiting is not None and not waiting.due
+            if waiting is None or waiting.due:
+                return None
+            return "pause" if waiting.paused_at is not None else "retry"
 
     def cancel_covered(self, agent_key: str, event: Event, started_at: datetime) -> list[Event]:
         """A wake of ``event``'s stream succeeded from ``started_at``: end what it covered.
@@ -200,15 +272,26 @@ class RetrySchedule:
                     waiting.cancel()
                 cancelled.append(waiting.event)
             if cancelled:
+                self._reap_poll_locked(agent_key)
                 self._flush_locked()
         return cancelled
 
-    def attempt(self, agent_key: str, event: Event) -> WakeAttempt:
-        """Which attempt this dispatch of ``event`` is: its retry's number if one is due."""
+    def begin(self, agent_key: str, event: Event) -> Dispatch:
+        """A dispatch of ``event`` begins: which attempt it is, and whether it comes back.
+
+        A due delivery is now running, so no discard takes it from here on. A dispatch a
+        discard caught in the queue is answered ``discarded`` once, and its tombstone is gone.
+        """
+        key = (agent_key, event.dedup_key)
         with self._lock:
-            waiting = self._waiting.get((agent_key, event.dedup_key))
-            number = waiting.number if waiting is not None and waiting.due else 1
-        return WakeAttempt(number, self.attempts)
+            if self._discarded.get(key) is event:
+                del self._discarded[key]
+                return Dispatch(WakeAttempt(1, self.attempts), discarded=True)
+            waiting = self._waiting.get(key)
+            if waiting is None or not waiting.due:
+                return Dispatch(WakeAttempt(1, self.attempts))
+            waiting.running = True
+            return Dispatch(WakeAttempt(waiting.number, self.attempts), waiting.paused_at)
 
     def schedule(self, agent: Agent, event: Event, failed: WakeAttempt) -> Scheduled | None:
         """``failed`` ended temporarily: arm the next attempt, or ``None`` when none is left."""
@@ -217,21 +300,74 @@ class RetrySchedule:
             return None
         return self._arm_next(agent, event, number, self._delays[failed.number - 1])
 
-    def wait(self, agent: Agent, event: Event, attempt: WakeAttempt) -> Scheduled:
-        """``attempt`` was due but could not run yet: try it again after its own step's wait.
+    def pause(
+        self,
+        agent: Agent,
+        event: Event,
+        attempt: WakeAttempt,
+        *,
+        since: datetime | None = None,
+        delay: float | None = None,
+    ) -> datetime:
+        """``attempt`` cannot run yet: it waits, keeping its number, and runs when it can.
 
-        Its own step's, so a long wake hold costs a waiting delivery one line per wait of
-        its schedule, never one a minute.
+        A pause spends no attempt: the delivery runs as ``attempt`` when it comes back, with
+        its whole schedule still ahead of it. Without ``delay`` it waits on its agent's lock,
+        read by the agent's one poll. With ``delay`` (the caller knows how long the thing it
+        waits on lasts: the breaker's cooldown) it waits that long on a timer of its own, and
+        then on the lock if the lock has been taken meanwhile. ``since`` is when it first
+        began to wait, kept across every re-arm so the wait is measured whole. Returns that
+        moment.
         """
-        return self._arm_next(agent, event, attempt.number, self._delays[attempt.number - 2])
+        paused_at = since if since is not None else self._now()
+        wait = self._pause_poll if delay is None else max(delay, 0.0)
+        self._arm_next(
+            agent, event, attempt.number, wait, paused_at=paused_at, at_lock=delay is None
+        )
+        return paused_at
+
+    def discard(self, agent_key: str) -> list[Discarded]:
+        """Throw away every delivery waiting for ``agent_key``, once — an operator's act.
+
+        Paused deliveries and scheduled retries alike, and one whose time came and sits in the
+        agent's queue (its tombstone ends its dispatch unrun). A running wake is not waiting
+        and is never taken; nor is anything of another agent. Nor is a dispatch already under
+        way when it runs, which has not met the lock yet: like a delivery queued behind a
+        running wake, it pauses if it meets a held lock, and a discard after that takes it.
+        The file is written once.
+        """
+        with self._lock:
+            thrown: list[Discarded] = []
+            for key, waiting in list(self._waiting.items()):
+                if key[0] != agent_key or waiting.running:
+                    continue
+                del self._waiting[key]
+                if waiting.cancel is not None:
+                    waiting.cancel()
+                    waiting.cancel = None
+                if waiting.due:
+                    self._discarded[key] = waiting.event
+                thrown.append(
+                    Discarded(
+                        waiting.event,
+                        WakeAttempt(waiting.number, self.attempts),
+                        paused=waiting.paused_at is not None,
+                        queued=waiting.due,
+                    )
+                )
+            if thrown:
+                self._reap_poll_locked(agent_key)
+                self._flush_locked()
+        return thrown
 
     def settle(self, agent_key: str, event: Event) -> None:
-        """The due retry of ``event`` has been dispatched and ended: its schedule is over.
+        """The due delivery ``event`` has been dispatched and ended: its schedule is over.
 
-        Called on every way out of a retry's dispatch. A retry that ended temporarily again,
-        or waited on a lock, was re-armed in the meantime and is no longer due, so it is
-        left alone; anything else (a success, a collapse into a wake that covered it, a
-        drop, a refusal, a crash, a stop, the last attempt spent) ends the schedule here.
+        Called on every way out of a dispatch; a delivery the schedule does not hold as due
+        is left alone. One that ended temporarily again, or was paused again, was re-armed
+        in the meantime and is no longer due; anything else (a success, a collapse into a
+        wake that covered it, a drop, a refusal, a crash, a stop, the last attempt spent)
+        ends the schedule here.
         """
         with self._lock:
             key = (agent_key, event.dedup_key)
@@ -241,12 +377,23 @@ class RetrySchedule:
             del self._waiting[key]
             self._flush_locked()
 
-    def start(self, submit: Submit) -> None:
-        """Begin firing retries into ``submit``, the restored ones included."""
+    def start(self, submit: Submit, *, held: Held | None = None) -> None:
+        """Begin firing retries into ``submit``, the restored ones included.
+
+        ``held`` answers whether an agent's wake lock still holds, without a line: an agent's
+        poll reads it and keeps its paused deliveries out of the queue while it is true.
+        Without it, a paused delivery is submitted at each poll and its dispatch pauses it
+        again. An agent with deliveries paused at its lock is polled at once.
+        """
         with self._lock:
             self._submit = submit
+            self._held = held
             for key, waiting in self._waiting.items():
-                if waiting.cancel is None and not waiting.due:
+                if waiting.due:
+                    continue
+                if waiting.at_lock:
+                    self._poll_locked(key[0], 0.0)
+                elif waiting.cancel is None:
                     self._arm_locked(key, waiting)
 
     def stop(self) -> None:
@@ -257,6 +404,9 @@ class RetrySchedule:
                 if waiting.cancel is not None:
                     waiting.cancel()
                     waiting.cancel = None
+            for cancel in self._polls.values():
+                cancel()
+            self._polls.clear()
 
     def waiting(self) -> list[tuple[str, str, int, datetime]]:
         """``(agent, delivery, attempt, retry_at)`` for each waiting retry — for tests."""
@@ -266,17 +416,46 @@ class RetrySchedule:
                 for (agent, _), w in self._waiting.items()
             )
 
-    def _arm_next(self, agent: Agent, event: Event, number: int, delay: float) -> Scheduled:
+    def paused(self) -> list[tuple[str, str, datetime]]:
+        """``(agent, delivery, paused_at)`` for each paused delivery — for tests."""
+        with self._lock:
+            return sorted(
+                (agent, w.event.delivery_id, w.paused_at)
+                for (agent, _), w in self._waiting.items()
+                if w.paused_at is not None
+            )
+
+    def _arm_next(
+        self,
+        agent: Agent,
+        event: Event,
+        number: int,
+        delay: float,
+        *,
+        paused_at: datetime | None = None,
+        at_lock: bool = False,
+    ) -> Scheduled:
         key = (agent.harness_key, event.dedup_key)
         retry_at = self._now() + timedelta(seconds=delay)
         with self._lock:
             known = self._waiting.get(key)
             if known is not None and known.cancel is not None:
                 known.cancel()
-            waiting = _Waiting(agent, event, number, retry_at, context=contextvars.copy_context())
+            waiting = _Waiting(
+                agent,
+                event,
+                number,
+                retry_at,
+                paused_at=paused_at,
+                at_lock=at_lock,
+                context=contextvars.copy_context(),
+            )
             self._waiting[key] = waiting
             if self._submit is not None:
-                self._arm_locked(key, waiting)
+                if at_lock:
+                    self._poll_locked(key[0], self._pause_poll)
+                else:
+                    self._arm_locked(key, waiting)
             self._flush_locked()
         return Scheduled(WakeAttempt(number, self.attempts), delay, retry_at)
 
@@ -284,24 +463,94 @@ class RetrySchedule:
         delay = max(0.0, (waiting.retry_at - self._now()).total_seconds())
         waiting.cancel = self._arm(delay, lambda: self._fire(key, waiting))
 
+    def _poll_locked(self, agent_key: str, delay: float) -> None:
+        """Arm ``agent_key``'s one lock poll, unless it is armed. Caller holds ``_lock``."""
+        if agent_key in self._polls or self._submit is None:
+            return
+        token: list[Callable[[], None]] = []
+        cancel = self._arm(delay, lambda: self._fire_poll(agent_key, token))
+        token.append(cancel)
+        self._polls[agent_key] = cancel
+
+    def _reap_poll_locked(self, agent_key: str) -> None:
+        """Cancel ``agent_key``'s poll when nothing waits on its lock. Caller holds ``_lock``."""
+        if any(
+            key[0] == agent_key and waiting.at_lock and not waiting.due
+            for key, waiting in self._waiting.items()
+        ):
+            return
+        cancel = self._polls.pop(agent_key, None)
+        if cancel is not None:
+            cancel()
+
+    def _fire_poll(self, agent_key: str, token: list[Callable[[], None]]) -> None:
+        """Read ``agent_key``'s lock once; once it clears, send all it held to the queue."""
+        with self._lock:
+            # Only the poll this timer belongs to may fire: one cancelled, replaced or
+            # stopped since leaves this one with nothing to do.
+            if self._polls.get(agent_key) is not token[0] or self._submit is None:
+                return
+            held = self._held
+        # Outside the schedule's lock: it is a file read.
+        still_held = held is not None and self._still_held(held, agent_key)
+        with self._lock:
+            if self._polls.get(agent_key) is not token[0] or self._submit is None:
+                return
+            del self._polls[agent_key]
+            ready = [
+                (key, waiting)
+                for key, waiting in self._waiting.items()
+                if key[0] == agent_key and waiting.at_lock and not waiting.due
+            ]
+            if not ready:
+                return
+            if still_held:
+                # Silent, and nothing goes to the queue: never pending while it only waits.
+                self._poll_locked(agent_key, self._pause_poll)
+                return
+            for _key, waiting in ready:
+                waiting.due = True
+            submit = self._submit
+        for key, waiting in ready:
+            self._submit_one(key, waiting, submit)
+
     def _fire(self, key: tuple[str, str], waiting: _Waiting) -> None:
         with self._lock:
             # Only the arming this timer belongs to may fire: a retry re-armed since, or
             # finished, or a schedule stopped, leaves this one with nothing to do.
             if self._waiting.get(key) is not waiting or self._submit is None:
                 return
+            held = self._held if waiting.paused_at is not None else None
+        # A paused delivery whose own wait is over (the breaker's cooldown) reads the lock
+        # first, outside the schedule's lock (it is a file read): a lock taken meanwhile
+        # makes it wait on that lock, with the agent's poll, in silence.
+        still_held = held is not None and self._still_held(held, key[0])
+        with self._lock:
+            if self._waiting.get(key) is not waiting or self._submit is None:
+                return
             waiting.cancel = None
+            if still_held:
+                waiting.at_lock = True
+                self._poll_locked(key[0], self._pause_poll)
+                return
             waiting.due = True
             submit = self._submit
+        self._submit_one(key, waiting, submit)
+
+    def _submit_one(self, key: tuple[str, str], waiting: _Waiting, submit: Submit) -> None:
+        """Hand one due delivery to the agent's queue, in its scheduling dispatch's context."""
         context = waiting.context or contextvars.Context()
         try:
             context.run(submit, waiting.agent, waiting.event)
         except Exception:  # noqa: BLE001 — a timer thread must never die on a defect
             with self._lock:
                 # Never dispatched, so never due: it stays in the file, and the next start
-                # (this daemon's, or the next one's) arms it again.
+                # (this daemon's, or the next one's) arms it again. A discard that caught it
+                # in the meantime left a tombstone no dispatch will ever read: gone with it.
                 if self._waiting.get(key) is waiting:
                     waiting.due = False
+                if self._discarded.get(key) is waiting.event:
+                    del self._discarded[key]
             logger.exception(
                 "event=wake_retry_unsubmitted %s",
                 log_fields(
@@ -311,6 +560,15 @@ class RetrySchedule:
                 ),
             )
 
+    @staticmethod
+    def _still_held(held: Held, agent_key: str) -> bool:
+        """``held``'s answer; a defect in it reads as cleared, and the dispatch decides."""
+        try:
+            return held(agent_key)
+        except Exception:  # noqa: BLE001 — a timer thread must never die on a defect
+            logger.exception("event=wake_pause_unread %s", log_fields(agent=agent_key))
+            return False
+
     def _restore(self, path: str, resolve: Resolve | None) -> None:
         entries = _load(path)
         for raw in entries:
@@ -319,8 +577,18 @@ class RetrySchedule:
                 agent_key = str(raw["agent"])
                 number = int(raw["attempt"])
                 retry_at = datetime.fromisoformat(str(raw["retry_at"]).replace("Z", "+00:00"))
-                if not 2 <= number <= self.attempts or retry_at.tzinfo is None:
+                paused_raw = raw.get("paused_at")
+                paused_at = (
+                    None
+                    if paused_raw is None
+                    else datetime.fromisoformat(str(paused_raw).replace("Z", "+00:00"))
+                )
+                # A pause spends no attempt, so a paused delivery may still be on its first.
+                first = 1 if paused_at is not None else 2
+                if not first <= number <= self.attempts or retry_at.tzinfo is None:
                     raise ValueError(f"attempt {number} or retry_at {retry_at} is not one")
+                if paused_at is not None and paused_at.tzinfo is None:
+                    raise ValueError(f"paused_at {paused_at} is not one")
             except (KeyError, TypeError, ValueError) as exc:
                 logger.warning(
                     "event=wake_retry_unrestored %s",
@@ -341,7 +609,11 @@ class RetrySchedule:
                     ),
                 )
                 continue
-            self._waiting[(agent_key, event.dedup_key)] = _Waiting(agent, event, number, retry_at)
+            # A paused delivery comes back waiting on its agent's lock, whatever it waited on
+            # before: a restart forgets the breaker's window, and the lock is read at once.
+            self._waiting[(agent_key, event.dedup_key)] = _Waiting(
+                agent, event, number, retry_at, paused_at=paused_at, at_lock=paused_at is not None
+            )
         if self._waiting:
             logger.info(
                 "event=wake_retries_restored %s", log_fields(path=path, count=len(self._waiting))
@@ -363,6 +635,14 @@ class RetrySchedule:
                     "attempt": waiting.number,
                     "retry_at": _instant(waiting.retry_at),
                     "event": _event_json(waiting.event),
+                    # Only on a paused delivery, so a retry is written exactly as #527 wrote
+                    # it. A daemon from before #570 restores a paused retry (attempt 2 on) as
+                    # a plain retry and drops a paused first wake, with one line each.
+                    **(
+                        {}
+                        if waiting.paused_at is None
+                        else {"paused_at": _instant(waiting.paused_at)}
+                    ),
                 }
                 for (agent, _), waiting in sorted(self._waiting.items())
             ],

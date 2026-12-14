@@ -116,12 +116,13 @@ from basecradle_router.concurrency import (
     with_retry,
 )
 from basecradle_router.config import Config, ConfigError
+from basecradle_router.control import check_reason, check_slug
 from basecradle_router.dedup import DUPLICATE_DELIVERY, DeliveryDeduper
 from basecradle_router.evidence import EvidenceStore, RefusalGate
 from basecradle_router.logfmt import active_synthetic_origin, log_fields, paint
 from basecradle_router.models import Agent, Event
 from basecradle_router.resolve import resolve_agent
-from basecradle_router.retry import RetrySchedule, Scheduled
+from basecradle_router.retry import Discarded, Dispatch, RetrySchedule, Scheduled
 from basecradle_router.routes import (
     UNROUTED,
     DeliveryDecision,
@@ -147,7 +148,7 @@ from basecradle_router.wake import (
     WakeTempFailed,
     WakeTry,
 )
-from basecradle_router.wakelock import WakeLockGuard
+from basecradle_router.wakelock import WakeLockDecision, WakeLockGuard
 
 logger = logging.getLogger("basecradle_router.pipeline")
 
@@ -167,6 +168,16 @@ def _instant(at: datetime | None) -> str | None:
     if at is None:
         return None
     return at.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def _lock_instant(value: str) -> str | None:
+    """A lock's ``expires_at`` (the guard's ISO-8601 rendering) in the line's own spelling."""
+    if not value:
+        return None
+    try:
+        return _instant(datetime.fromisoformat(value))
+    except ValueError:
+        return value
 
 
 def _who(agent: Agent, event: Event) -> dict[str, object]:
@@ -218,6 +229,8 @@ class Stage(Enum):
     NORMALIZE = "normalize"
     RESOLVE = "resolve"
     LOCK = "lock"
+    # A dispatch an operator discarded after it was queued (#570): it ends here, unrun.
+    DISCARD = "discard"
     DEDUP = "dedup"
     COALESCE = "coalesce"
     RECHECK = "recheck"
@@ -235,10 +248,22 @@ class Outcome(Enum):
     FAILED = "failed"  # the stage errored
     STOPPED = "stopped"  # the wake was stopped by a signal — an operator's act, not a fault
     DEFERRED = "deferred"  # the wake failed for a temporary reason; a retry is scheduled (#527)
+    PAUSED = "paused"  # the wake waits — at a held wake lock — and runs when it clears (#570)
 
 
 #: The outcomes a stage line and a wake's bookend are written at WARNING for.
-_WARNING_OUTCOMES = frozenset({Outcome.REJECTED, Outcome.FAILED, Outcome.DEFERRED})
+_WARNING_OUTCOMES = frozenset({Outcome.REJECTED, Outcome.FAILED, Outcome.DEFERRED, Outcome.PAUSED})
+
+
+@dataclass(frozen=True, slots=True)
+class DiscardReport:
+    """What one discard threw away, and what it left queued behind a running wake."""
+
+    agent: str
+    discarded: tuple[Discarded, ...]
+    #: Deliveries in the agent's queue behind its running wake: not waiting on anything yet,
+    #: so not discarded. Each pauses the moment it meets a held lock.
+    queued: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -607,12 +632,14 @@ class Pipeline:
         Then the **NOC wake-lock** is honoured (basecradle-router#120): while the
         NOC converges (upgrades) this agent's
         harness it holds a lock at ``/run/basecradle-noc/wake-locks/<slug>.lock``, and
-        the router *refuses* the wake rather than land it on a half-installed venv.
-        A held lock is recorded ``WAKE_LOCK``/``IGNORED`` and no wake runs (the
-        message stays on the platform's read API and the agent picks it up on its
-        next wake once the lock clears); a stale or absent lock falls through to the
-        wake (the guard logs the stale case). It is checked *before* the breaker so a
-        NOC-quiesced agent never consumes breaker budget. See
+        the router never lands a wake on a half-installed venv. **A held lock pauses the
+        wake** (#570): it is recorded ``WAKE_LOCK``/``PAUSED``, writes one
+        ``event=wake_paused`` line, and waits in the retry schedule, keeping its attempt,
+        until the lock clears; then it comes back through every gate here and writes one
+        ``event=wake_resumed`` line just before it runs. A probe never waits: it is refused
+        and recorded ``WAKE_LOCK``/``IGNORED`` as before. A stale or absent lock falls
+        through to the wake (the guard logs the stale case). It is checked *before* the
+        breaker so a NOC-quiesced agent never consumes breaker budget. See
         :mod:`basecradle_router.wakelock` for every edge and its fail-direction.
 
         Then, immediately before the wake, the **wake-rate circuit
@@ -624,7 +651,11 @@ class Pipeline:
         dispatch rate: a runaway fires back-to-back and trips, a legitimate burst of
         queued deliveries drains one slow wake at a time and never does. A refused
         wake is recorded ``BREAKER``/``IGNORED`` and no wake runs; an admitted one
-        falls through to the wake unrecorded, so the happy path is unchanged.
+        falls through to the wake unrecorded, so the happy path is unchanged. **A paused
+        delivery coming back is never dropped here** (#570): refused, it waits again, for
+        the breaker's cooldown, recorded ``BREAKER``/``PAUSED``. The breaker decides as it
+        always did; only a resumed wake's answer to its refusal is to wait, because it was
+        paused by a lock, never by a loop, and it was promised it would run.
 
         **A retry is dispatched through every one of these gates** (#527): a delivery whose
         wake failed for a temporary reason comes back here at about 1, 5 and 30 minutes, as
@@ -633,8 +664,10 @@ class Pipeline:
         crash, a stop. A newer delivery's success has usually cancelled it already
         (:meth:`_cancel_covered`); the collapse here is the net for one that was queued when
         that success landed. A duplicate of a delivery whose retry waits collapses into the
-        schedule. One gate makes a retry wait instead: under the NOC's wake lock it is never
-        run, and waits its own step's wait again. See :mod:`basecradle_router.retry`.
+        schedule. Under the NOC's wake lock a retry pauses like any delivery, its attempt
+        unspent. An operator's discard (:meth:`discard`) that caught a delivery after it was
+        queued ends its dispatch first, recorded ``DISCARD``/``IGNORED``. See
+        :mod:`basecradle_router.retry`.
 
         Runs the minutes-long ``claude`` wake off the request path (in the
         background) after acking. The pipeline ends here: the woken agent opens its
@@ -647,12 +680,19 @@ class Pipeline:
         attempt: WakeAttempt | None = None
         try:
             with self.locks.guard(agent.harness_key):
-                # Which attempt at its delivery this dispatch is: a due retry's number, else 1.
-                # A probe is never retried, so it has none.
-                attempt = (
-                    None if event.synthetic else self.retries.attempt(agent.harness_key, event)
+                # Which attempt at its delivery this dispatch is (a due delivery's number,
+                # else 1), and whether it is a paused one coming back. A probe is never
+                # retried or paused, so it has none.
+                dispatch: Dispatch | None = (
+                    None if event.synthetic else self.retries.begin(agent.harness_key, event)
                 )
+                attempt = None if dispatch is None else dispatch.attempt
                 self._record(result, Stage.LOCK, Outcome.OK, **who)
+                if dispatch is not None and dispatch.discarded:
+                    # An operator discarded it while it sat in the queue: its line was
+                    # written then. No evidence: nothing about the edge was tried.
+                    self._record(result, Stage.DISCARD, Outcome.IGNORED, **who)
+                    return
                 # Every non-wake outcome below is tagged with the event's own source
                 # and provenance, so a probe stopped by a gate is never mistaken for a
                 # production wake stopped by it (and vice versa) — see
@@ -685,17 +725,18 @@ class Pipeline:
                         result, Stage.DEDUP, Outcome.IGNORED, **who, reason=DUPLICATE_DELIVERY
                     )
                     return
-                if (
-                    attempt is not None
-                    and attempt.number == 1
-                    and self.retries.pending(agent.harness_key, event)
-                ):
-                    # A duplicate of a delivery whose retry is waiting (two Apps, one
-                    # GUID): its schedule already owns the work, so it collapses into it
-                    # rather than waking into the same outage (#527). No evidence: the
-                    # edge was not tried, and nothing gated it.
+                waits = (
+                    self.retries.pending(agent.harness_key, event)
+                    if attempt is not None and attempt.number == 1
+                    else None
+                )
+                if waits is not None:
+                    # A duplicate of a delivery that is waiting, paused or for a retry (two
+                    # Apps, one GUID): its schedule already owns the work, so it collapses
+                    # into it rather than waking into the same outage (#527) or around the
+                    # lock (#570). No evidence: the edge was not tried, and nothing gated it.
                     self._record(
-                        result, Stage.DEDUP, Outcome.IGNORED, **who, reason="retry_pending"
+                        result, Stage.DEDUP, Outcome.IGNORED, **who, reason=f"{waits}_pending"
                     )
                     return
                 covering = self.coverage.covering(agent.harness_key, event)
@@ -722,42 +763,74 @@ class Pipeline:
                     self._record(result, Stage.RECHECK, Outcome.IGNORED, **who, reason=gone)
                     self._decide(event, DeliveryDecision.DROPPED, reason=gone)
                     return
-                decision = self.wake_lock.check(agent.harness_key, source=event.source)
+                # A probe is refused by a held lock, and the guard logs that refusal; every
+                # other wake pauses, and its one line is written here, with its delivery.
+                decision = self.wake_lock.check(
+                    agent.harness_key, source=event.source, refuses=dispatch is None
+                )
                 if not decision.should_wake:
-                    # The NOC holds a converge wake-lock for this agent — a
-                    # deliberate, visible drop (the guard already logged it loudly).
-                    # A *probe* refused here is the freeze interlock working, and the
-                    # honest answer for that cycle is "we never got an answer", not a
-                    # dead edge — which is exactly what a refusal (never a failure)
-                    # tells the ledger.
-                    self.evidence.record_wake_refused(
-                        agent.harness_key,
-                        decision.detail,
-                        gate=RefusalGate.WAKE_LOCK,
-                        **provenance,
-                    )
+                    # Not a failure: the converge lock working. A *probe* refused here is the
+                    # freeze interlock working, and the honest answer for that cycle is "we
+                    # never got an answer", not a dead edge — which is exactly what a refusal
+                    # (never a failure) tells the ledger. A pause records it once, when it
+                    # begins; a paused delivery that comes back to a lock taken again in the
+                    # moment it was cleared is still the same pause.
+                    resuming = dispatch is not None and dispatch.paused_at is not None
+                    if not resuming:
+                        self.evidence.record_wake_refused(
+                            agent.harness_key,
+                            decision.detail,
+                            gate=RefusalGate.WAKE_LOCK,
+                            **provenance,
+                        )
+                    if dispatch is None or attempt is None:
+                        self._record(
+                            result,
+                            Stage.WAKE_LOCK,
+                            Outcome.IGNORED,
+                            **who,
+                            reason=decision.detail,
+                        )
+                        return
+                    # Pause is a state (#570): the wake waits, keeping its attempt, and runs
+                    # when the lock clears. Nothing is lost.
+                    self.retries.pause(agent, event, attempt, since=dispatch.paused_at)
                     self._record(
-                        result, Stage.WAKE_LOCK, Outcome.IGNORED, **who, reason=decision.detail
+                        result, Stage.WAKE_LOCK, Outcome.PAUSED, **who, reason=decision.detail
                     )
-                    if attempt is not None and attempt.number > 1:
-                        # A retry never runs under the lock, and is never dropped by it: it
-                        # waits, and is tried again (#527).
-                        waiting = self.retries.wait(agent, event, attempt)
-                        self._log_retry(who, attempt, waiting, reason="wake_lock")
+                    if not resuming:
+                        self._log_paused(who, attempt, decision)
                     return
                 outcome = self.breaker.admit(
                     agent.harness_key, event.stream_key, source=event.source
                 )
                 if not outcome.admitted:
-                    # A trip/refusal is a deliberate, visible drop — recorded like the
+                    # A trip/refusal is a deliberate, visible decision — recorded like the
                     # route's IGNORED decisions; the breaker already escalated loudly.
                     self.evidence.record_wake_refused(
                         agent.harness_key, outcome.detail, gate=RefusalGate.BREAKER, **provenance
                     )
+                    if dispatch is not None and attempt is not None and dispatch.paused_at:
+                        # A paused delivery was promised it would run, so the breaker makes it
+                        # wait, never drops it (#570): again after the cooldown, its attempt
+                        # unspent. Anything else the breaker refuses is dropped, as ever.
+                        self.retries.pause(
+                            agent,
+                            event,
+                            attempt,
+                            since=dispatch.paused_at,
+                            delay=self.breaker.config.cooldown,
+                        )
+                        self._record(
+                            result, Stage.BREAKER, Outcome.PAUSED, **who, reason=outcome.detail
+                        )
+                        return
                     self._record(
                         result, Stage.BREAKER, Outcome.IGNORED, **who, reason=outcome.detail
                     )
                     return
+                if dispatch is not None and attempt is not None and dispatch.paused_at:
+                    self._log_resumed(who, attempt, dispatch.paused_at)
                 if self._wake(agent, event, result, attempt):
                     # Remember the delivery *only* once it is done — woken, or stopped by
                     # an operator — so the duplicate serialised behind us collapses; a
@@ -767,11 +840,106 @@ class Pipeline:
         except Exception as exc:  # last-resort: a stage bug must never crash the daemon
             self._record(result, Stage.WAKE, Outcome.FAILED, **who, error=f"unexpected: {exc}")
         finally:
-            if attempt is not None and attempt.number > 1:
-                # However the retry's dispatch ended, its schedule is over, unless it was
+            if attempt is not None:
+                # However a due delivery's dispatch ended, its schedule is over, unless it was
                 # armed again on the way out (a temporary failure with attempts left, or a
-                # wait on the lock). Never raises: it is a dictionary pop and a file write.
+                # pause). A delivery the schedule does not hold is left alone. Never raises:
+                # it is a dictionary pop and a file write.
                 self.retries.settle(agent.harness_key, event)
+
+    def lock_held(self, agent_key: str) -> bool:
+        """Whether ``agent_key``'s wake lock holds now, read without a line (#570).
+
+        What a paused delivery polls between dispatches: the guard's own read and decision,
+        so a pause clears exactly when a dispatch would pass the gate.
+        """
+        return not self.wake_lock.inspect(agent_key).should_wake
+
+    def start_retries(self, submit: Callable[[Agent, Event], None]) -> None:
+        """Begin firing waiting deliveries into ``submit``, each paused one polling the lock."""
+        self.retries.start(submit, held=self.lock_held)
+
+    def discard(
+        self,
+        agent_key: str,
+        *,
+        reason: str,
+        by: str,
+        queued: Callable[[str], list[Event]] | None = None,
+    ) -> DiscardReport:
+        """Throw away every delivery waiting for ``agent_key``, once (#570). An operator's act.
+
+        Paused deliveries and scheduled retries alike (:meth:`RetrySchedule.discard`); never
+        a running wake, which is ``stop-wake``'s, and never a delivery of another agent. It
+        is not a state: a delivery that arrives a moment later waits like any other.
+
+        Logged, every delivery: one ``decision=discarded`` line each, naming the agent, the
+        delivery, the issue or timeline it was for (``stream=``), the reason and who gave
+        it, then one ``event=wakes_discarded`` summary with the count, ``count=0`` when
+        nothing waited. ``queued`` reads the agent's queue after the discard, so the summary
+        can say how many deliveries sit behind its running wake, not waiting on anything
+        yet and so not discarded. ``reason`` and ``by`` are checked here as well as at the
+        socket: this is the act, and it never logs text it has not checked.
+        """
+        agent_key = check_slug(agent_key, "agent")
+        reason = check_reason(reason)
+        by = check_slug(by, "by")
+        thrown = self.retries.discard(agent_key)
+        for item in thrown:
+            self._decide(
+                item.event,
+                DeliveryDecision.DISCARDED,
+                agent=agent_key,
+                stream=item.event.stream_key,
+                waiting="pause" if item.paused else "retry",
+                attempt=str(item.attempt),
+                reason=reason,
+                by=by,
+            )
+        caught = [item.event for item in thrown if item.queued]
+        behind = (
+            0
+            if queued is None
+            else sum(1 for event in queued(agent_key) if not any(event is c for c in caught))
+        )
+        logger.warning(
+            "%s %s",
+            paint("event=wakes_discarded"),
+            log_fields(agent=agent_key, count=len(thrown), queued=behind, reason=reason, by=by),
+        )
+        return DiscardReport(agent=agent_key, discarded=tuple(thrown), queued=behind)
+
+    def _log_paused(
+        self, who: dict[str, object], attempt: WakeAttempt, decision: WakeLockDecision
+    ) -> None:
+        """The one line a wake gets when it begins to wait at a held wake lock (#570)."""
+        logger.warning(
+            "%s %s",
+            paint("event=wake_paused"),
+            log_fields(
+                **who,
+                attempt=str(attempt),
+                reason=decision.code,
+                lock_reason=decision.lock_reason or None,
+                expires_at=_lock_instant(decision.expires_at),
+                detail=decision.reason or None,
+            ),
+        )
+
+    def _log_resumed(
+        self, who: dict[str, object], attempt: WakeAttempt, paused_at: datetime
+    ) -> None:
+        """The one line a paused wake gets when it runs, written just before it does."""
+        logger.info(
+            "%s %s",
+            paint("event=wake_resumed"),
+            log_fields(
+                **who,
+                attempt=str(attempt),
+                paused_at=_instant(paused_at),
+                paused_for=_seconds(max((self.now() - paused_at).total_seconds(), 0.0)),
+            ),
+        )
 
     def _cancel_covered(self, agent: Agent, event: Event, started_at: datetime) -> None:
         """End the waiting retries a session that started at ``started_at`` read (#527).
