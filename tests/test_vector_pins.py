@@ -22,7 +22,6 @@ HOSTS = Path(__file__).resolve().parents[1] / "deploy" / "hosts"
 
 #: The sha256 of each file still on the old block, as of `e209b79`.
 PINS = {
-    "red.basecradle.com": "2cb5c176e4ef69115e0e23328d76c7eefa7f11e481a0c4e56f31b0c66f057a54",
     "ubuntu-1.landfill.click": "62e9bfa7900a4a58f4562c0f36230fb7d912a948acdd2d17d249fdc2ac53fec4",
 }
 
