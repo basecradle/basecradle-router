@@ -2458,8 +2458,7 @@ it rewrites a line: the router writes its lines as they are.
 - **It reads the message alone.** A message that is not text ships as its JSON text. No rule can fail,
   and no event is dropped by one.
 - **One block, the same bytes on every host that runs it.** `tests/test_vector_pins.py` holds it to one
-  digest. A new format is one new line, added on every host in the same change. A host not yet moved
-  to the block is held by its file's checksum there instead.
+  digest. A new format is one new line, added on every host in the same change.
 - `tests/vector/ai_scrub.yaml` asserts the exact shipped bytes, run by `vector test` on the boxes'
   Vector release in CI.
 
@@ -2564,7 +2563,7 @@ system/journald logs flow, (b) the router's own daemon/unit logs flow, (c) host 
 **"Host (Vector)"** dashboard (source = the host's), and no key of a listed format stands anywhere (the
 format block is the gate). To test the scrub offline, run the suites CI runs,
 `uv run pytest tests/test_vector_unit.py` with `VECTOR_BIN` pointing at the pinned release: it runs
-`vector test` over every moved host's shipped file with only the writer map's path redirected to a map
+`vector test` over every host's shipped file with only the writer map's path redirected to a map
 built from a fabricated box (the real path exists only on a box), as the unit runs it. For a one-off
 line, put the `ai_scrub` VRL in a file and run `vector vrl -i <event.json> -p scrub.vrl -o`, with the
 writer check's block taken out (`vector vrl` has no enrichment tables, so its lookup does not compile):

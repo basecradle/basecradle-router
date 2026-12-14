@@ -3,8 +3,7 @@ r"""The shipped Vector config's VRL, run by `vector test` (#380, #398).
 `ai_scrub` is VRL, and its output is the exact line Better Stack receives, so no Python reading of
 the YAML can prove it. This runs the real thing: `vector test` executes the transform over the
 fabricated events in every suite under `tests/vector/` and asserts the bytes. It runs every suite
-against every moved host's shipped `vector.yaml` (one still on the old block is held by its checksum
-alone, tests/test_vector_pins.py), on the Vector release the boxes run (deploy/README →
+against every host's shipped `vector.yaml`, on the Vector release the boxes run (deploy/README →
 `VECTOR_VERSION`), so a VRL behaviour that changed between releases cannot pass here and fail on a
 box.
 
@@ -50,7 +49,6 @@ from pathlib import Path
 import pytest
 
 from fleet_writers_box import ACCOUNTS, REGISTRY, fw
-from test_vector_pins import MOVED
 
 REPO = Path(__file__).resolve().parents[1]
 README = REPO / "deploy" / "README.md"
@@ -234,7 +232,7 @@ def test_interpolation_is_live_in_every_run(host: str, withheld: str) -> None:
 
 
 @pytest.mark.parametrize("suite", SUITES, ids=lambda suite: suite.stem)
-@pytest.mark.parametrize("host", MOVED)
+@pytest.mark.parametrize("host", HOSTS)
 def test_the_shipped_transforms_pass_every_suite(host: str, suite: Path, tmp_path: Path) -> None:
     vector = _vector()
     got = subprocess.run(

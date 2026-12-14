@@ -32,8 +32,6 @@ from pathlib import Path
 
 import pytest
 
-from test_vector_pins import PINS
-
 DEPLOY = Path(__file__).resolve().parents[1] / "deploy"
 HOSTS_DIR = DEPLOY / "hosts"
 
@@ -196,9 +194,8 @@ def _components(block: str) -> dict[str, str]:
     return dict(zip(parts[1::2], parts[2::2], strict=True))
 
 
-@pytest.mark.parametrize("host", sorted(set(INGEST_HOSTS) - set(PINS)))
+@pytest.mark.parametrize("host", sorted(INGEST_HOSTS))
 def test_a_hosts_vector_config_differs_from_the_reference_only_by_its_sink(host: str) -> None:
-    # A host in PINS is still on the old scrub block, held by its checksum until it moves (#588).
     reference = _read(REFERENCE, "vector.yaml")
     assert reference.count(OWNER_ANCHOR) == 1, "the reference must carry the anchor exactly once"
     expected = reference.replace(INGEST_HOSTS[REFERENCE], INGEST_HOSTS[host]).replace(
