@@ -1,1354 +1,781 @@
-# Vector unit tests for `ai_scrub`'s redaction (basecradle-router#398), run by
-# tests/test_vector_unit.py as `vector test <the shipped vector.yaml> <this file>`. Each event goes
-# in at `ai_scrub` as a journald line and is read back out of it, so the tests run the shipped VRL and
-# assert the exact bytes Better Stack receives.
+# Vector unit tests for `ai_scrub` on the approved format block (basecradle-router#588), run by
+# tests/test_vector_unit.py as `vector test <the shipped vector.yaml> <this file>`. Each event goes in
+# at `ai_scrub` as a journald line and is read back out of it, so the tests run the shipped VRL and
+# assert the exact bytes the log store receives.
 #
-# The rule under test is the harness's: two passes, literal rules then prefix rules, and a prefixed
-# match kept only when `_is_word` reads it as a word (basecradle-harness docs/telemetry.md →
-# Credential Scrubbing, harness 0.186.0). The samples are the harness's own (its
-# tests/test_log_value_cut.py), lengthened to the box's minimums where the harness's are shorter:
-# the box's `sk-` run needs 16 characters where the harness's needs 8, so `task-specification`, whose
-# run is 13, never met the box's rule at all, and the long forms below are the ones that did.
+# The law is constitution.md → Security and Responsibility, "Secrets are stopped at two edges": the
+# block matches the known formats of the keys we provision, never guesses where a value ends, and a
+# line no rule matches ships exactly as it came. So the lines that ship are asserted as closely as
+# the keys that do not.
 #
-# Each line carries the `_UID` its identifier's real writer has on the box (the router, 999; Nova,
-# 1001), so it passes the writer check unmarked and the bytes asserted are the redaction alone. The
-# writer check has its own suite, ai_writers.yaml, and the map both run against is the fabricated
-# one tests/test_vector_unit.py writes.
+# Every key is made up and opens nothing: each rule's is exactly its floor long, in its own alphabet
+# (the xAI management key apart), and its near miss is one character short. The lines are written under `caddy`, an identifier no NOC
+# column trusts, so the writer check leaves them alone; that check has its own suite, ai_writers.yaml.
 #
-# An upper-case credential name (`AUTH_API_KEY=`, `XAI_MANAGEMENT_KEY=`) is the credential-named
-# assignment rule's since basecradle-router#494 (ai_credentials.yaml): it runs before every rule here,
-# so such a value ships as the box's marker. Where a case below tests an older rule's own reading of
-# a value, a lower-case twin on the same line keeps that reading tested.
-#
-# Every key is a fabricated, correctly shaped fake. No dollar sign anywhere in this file: Vector
-# interpolates environment variables across a test file just as it does across a config.
+# No dollar sign anywhere in this file: Vector interpolates environment variables across a test file
+# just as it does across a config.
 
 tests:
-  # --- the literal rules run first: a prefix run never swallows a literal's key name -------------
+  # --- each rule: the key alone, after a name, inside quotes, and twice on one line ---
 
-  - name: "an api-key assignment glued to a prefix run redacts its secret"
+  - name: "sk-ant- a key that is the whole message"
     inputs:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "failed: task-runner-pipeline-api-key=abc123secret rejected"}
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "sk-ant-Fab1cated_Key-Opens_"}
     outputs:
       - extract_from: "ai_scrub"
         conditions:
           - type: "vrl"
             source: |
-              # The secret is gone. The word before it is cut as well, because the box's label
-              # `apiKey=` carries a capital that the word rule reads as evidence of a key.
-              assert_eq!(.message, "[basecradle-router] failed: task-runner-pipeline-apiKey=[REDACTED] rejected")
+              assert_eq!(.message, "[caddy] [REDACTED_API_KEY]")
 
-  - name: "an api-key assignment inside an sk- run redacts its secret"
+  - name: "sk-ant- a key after a name, inside quotes and twice on one line"
     inputs:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "failed: sk-runner-pipeline-api-key=abc123secret rejected"}
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "SOME_NAME=sk-ant-Fab1cated_Key-Opens_ \"sk-ant-Fab1cated_Key-Opens_\" 'sk-ant-Fab1cated_Key-Opens_' sk-ant-Fab1cated_Key-Opens_ and sk-ant-Fab1cated_Key-Opens_"}
     outputs:
       - extract_from: "ai_scrub"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[basecradle-router] failed: [REDACTED_API_KEY] rejected")
+              assert_eq!(.message, "[caddy] SOME_NAME=[REDACTED_API_KEY] \"[REDACTED_API_KEY]\" '[REDACTED_API_KEY]' [REDACTED_API_KEY] and [REDACTED_API_KEY]")
 
-  - name: "an underscored api_key assignment glued to a prefix run redacts its secret"
+  - name: "sk-proj- a key that is the whole message"
     inputs:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "failed: risk-model-pipeline_api_key=hunter2xyz rejected"}
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "sk-proj-Fab1cated_Key-Opens_"}
     outputs:
       - extract_from: "ai_scrub"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[basecradle-router] failed: risk-model-pipeline_apiKey=[REDACTED] rejected")
+              assert_eq!(.message, "[caddy] [REDACTED_API_KEY]")
 
-  - name: "a bearer token after an escape or a nul is redacted"
+  - name: "sk-proj- a key after a name, inside quotes and twice on one line"
     inputs:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          # basecradle-router#561: the gap after a scheme word is whitespace or control characters,
-          # so an escape or a NUL between the scheme word and its token never leaves the token.
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "Authorization: Bearer\u{1b}eyJfabricatedBearer0004 next=1 | Authorization: Bearer\u{0}eyJfabricatedBearer0005 next=2"}
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "SOME_NAME=sk-proj-Fab1cated_Key-Opens_ \"sk-proj-Fab1cated_Key-Opens_\" 'sk-proj-Fab1cated_Key-Opens_' sk-proj-Fab1cated_Key-Opens_ and sk-proj-Fab1cated_Key-Opens_"}
     outputs:
       - extract_from: "ai_scrub"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[basecradle-router] Authorization: Bearer [REDACTED] next=1 | Authorization: Bearer [REDACTED] next=2")
+              assert_eq!(.message, "[caddy] SOME_NAME=[REDACTED_API_KEY] \"[REDACTED_API_KEY]\" '[REDACTED_API_KEY]' [REDACTED_API_KEY] and [REDACTED_API_KEY]")
 
-  - name: "a credential-named json member after an escape or a nul around its colon is redacted"
+  - name: "sk-or-v1- a key that is the whole message"
     inputs:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          # basecradle-router#561: the member's colon reads the same gap on either side of it.
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "{\"password\":\u{1b}\"fabricatedMember0005\",\"n\":1} {\"client_secret\"\u{0}:\u{0}\"fabricatedMember0006\",\"n\":2}"}
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "sk-or-v1-Fab1catedKey0Opens9N"}
     outputs:
       - extract_from: "ai_scrub"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[basecradle-router] {\"password\":\u{1b}\"'<a value the box redacted>'\",\"n\":1} {\"client_secret\"\u{0}:\u{0}\"'<a value the box redacted>'\",\"n\":2}")
+              assert_eq!(.message, "[caddy] [REDACTED_API_KEY]")
 
-  - name: "a header and an assignment read the gap in each of their bearer readings"
+  - name: "sk-or-v1- a key after a name, inside quotes and twice on one line"
     inputs:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          # basecradle-router#561: the x-api-key label's separator and every scheme word a header or
-          # an `api_key=` value reads through (alone, glued, and the glued token) read the same gap.
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "x-api-key:\u{0}\"fabricatedXKey0001\" n=1 | x-api-key: Bearer\u{1b}eyJfabricatedXKey0002 n=2 | api_key=Bearer\u{0}eyJfabricatedApiKey0003 n=3 | api_key=KBearer\u{1b}eyJfabricatedApiKey0004 n=4"}
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "SOME_NAME=sk-or-v1-Fab1catedKey0Opens9N \"sk-or-v1-Fab1catedKey0Opens9N\" 'sk-or-v1-Fab1catedKey0Opens9N' sk-or-v1-Fab1catedKey0Opens9N and sk-or-v1-Fab1catedKey0Opens9N"}
     outputs:
       - extract_from: "ai_scrub"
         conditions:
           - type: "vrl"
             source: |
-              assert!(!contains(string!(.message), "fabricated"), .message)
+              assert_eq!(.message, "[caddy] SOME_NAME=[REDACTED_API_KEY] \"[REDACTED_API_KEY]\" '[REDACTED_API_KEY]' [REDACTED_API_KEY] and [REDACTED_API_KEY]")
 
-  - name: "an escaped credential-named json member reads the gap around its colon"
+  - name: "xai- a key that is the whole message"
     inputs:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          # basecradle-router#561: the member inside a JSON string, and at any depth, alike.
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "{\"body\":\"{\\\"password\\\":\u{1b}\\\"fabricatedEscaped0005\\\"}\"} {\"b\":\"\\\\\\\"client_secret\\\\\\\"\u{0}:\\\\\\\"fabricatedDeeper0006\\\\\\\"\"}"}
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "xai-Fab1cated-Key_Opens-Nothing_At-All-Ever-"}
     outputs:
       - extract_from: "ai_scrub"
         conditions:
           - type: "vrl"
             source: |
-              assert!(!contains(string!(.message), "fabricated"), .message)
+              assert_eq!(.message, "[caddy] [REDACTED_API_KEY]")
 
-  - name: "a credential value inside an api_key value reads on through what is glued after it"
+  - name: "xai- a key after a name, inside quotes and twice on one line"
     inputs:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          # The NOC's differential on basecradle-router#561, minimized by the capital: the `api_key=`
-          # gap reading (#562) starts the merged span before the credential value, and a merged span
-          # holding a credential value still reads on at its end, whichever rule's span starts it.
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "api_key= PASSWORD=\\\"a b\\\"bearer -${eyJfuzzSecretTokenQ7Zk9W`"}
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "SOME_NAME=xai-Fab1cated-Key_Opens-Nothing_At-All-Ever- \"xai-Fab1cated-Key_Opens-Nothing_At-All-Ever-\" 'xai-Fab1cated-Key_Opens-Nothing_At-All-Ever-' xai-Fab1cated-Key_Opens-Nothing_At-All-Ever- and xai-Fab1cated-Key_Opens-Nothing_At-All-Ever-"}
     outputs:
       - extract_from: "ai_scrub"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[basecradle-router] apiKey=[REDACTED]")
+              assert_eq!(.message, "[caddy] SOME_NAME=[REDACTED_API_KEY] \"[REDACTED_API_KEY]\" '[REDACTED_API_KEY]' [REDACTED_API_KEY] and [REDACTED_API_KEY]")
 
-  - name: "a bearer glued to a github-token run redacts its credential"
+  - name: "abl_ a key that is the whole message"
     inputs:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "failed: weighs_requestauthorizationbearer eyJhbGciOiJIUzI1NiJ9.e30.abc rejected"}
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "abl_Fab1catedKey0Opens9N"}
     outputs:
       - extract_from: "ai_scrub"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[basecradle-router] failed: weighs_requestauthorizationBearer [REDACTED] rejected")
+              assert_eq!(.message, "[caddy] [REDACTED_API_KEY]")
 
-  - name: "a bearer glued to a short prefix run redacts its credential"
+  - name: "abl_ a key after a name, inside quotes and twice on one line"
     inputs:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "failed: task-runner-bearer abcdefgh123 rejected"}
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "SOME_NAME=abl_Fab1catedKey0Opens9N \"abl_Fab1catedKey0Opens9N\" 'abl_Fab1catedKey0Opens9N' abl_Fab1catedKey0Opens9N and abl_Fab1catedKey0Opens9N"}
     outputs:
       - extract_from: "ai_scrub"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[basecradle-router] failed: task-runner-Bearer [REDACTED] rejected")
+              assert_eq!(.message, "[caddy] SOME_NAME=[REDACTED_API_KEY] \"[REDACTED_API_KEY]\" '[REDACTED_API_KEY]' [REDACTED_API_KEY] and [REDACTED_API_KEY]")
 
-  - name: "an assignment whose value is a bearer header redacts the token after the scheme"
+  - name: "pplx- a key that is the whole message"
     inputs:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "failed: AUTH_API_KEY=Bearer eyJhbGciOiJIUzI1NiJ9.e30.abc rejected | failed: auth_api_key=Bearer eyJhbGciOiJIUzI1NiJ9.e30.abc rejected"}
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "pplx-Fab1catedKey0Opens9N"}
     outputs:
       - extract_from: "ai_scrub"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[basecradle-router] failed: AUTH_API_KEY='<a value the box redacted>' rejected | failed: auth_apiKey=[REDACTED] rejected")
+              assert_eq!(.message, "[caddy] [REDACTED_API_KEY]")
 
-  - name: "a heartbeat url after a bearer word redacts its secret"
+  - name: "pplx- a key after a name, inside quotes and twice on one line"
     inputs:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          # The bearer rule's token class takes a URL's `https`, so with bearer first the heartbeat
-          # rule never matched and the secret shipped.
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "token bearer https://uptime.betterstack.com/api/v1/heartbeat/SECRETabc123 done"}
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "SOME_NAME=pplx-Fab1catedKey0Opens9N \"pplx-Fab1catedKey0Opens9N\" 'pplx-Fab1catedKey0Opens9N' pplx-Fab1catedKey0Opens9N and pplx-Fab1catedKey0Opens9N"}
     outputs:
       - extract_from: "ai_scrub"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[basecradle-router] token Bearer [REDACTED] done")
+              assert_eq!(.message, "[caddy] SOME_NAME=[REDACTED_API_KEY] \"[REDACTED_API_KEY]\" '[REDACTED_API_KEY]' [REDACTED_API_KEY] and [REDACTED_API_KEY]")
 
-  - name: "a heartbeat url logged without its scheme redacts its secret"
+  - name: "ste- a key that is the whole message"
     inputs:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          # The harness anchors on the literal `/heartbeat/`; anchored on `https?://`, a URL logged
-          # without its scheme matched nothing and shipped its secret. The host is not the secret.
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "curl uptime.betterstack.com/api/v1/heartbeat/SECRETabc123 failed"}
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "ste-Fab1catedKey0Opens9N"}
     outputs:
       - extract_from: "ai_scrub"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[basecradle-router] curl uptime.betterstack.com/api/v1[REDACTED_HEARTBEAT_URL] failed")
+              assert_eq!(.message, "[caddy] [REDACTED_API_KEY]")
 
-  - name: "a heartbeat url with userinfo redacts the credential before the host"
+  - name: "ste- a key after a name, inside quotes and twice on one line"
     inputs:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          # Anchored on `/heartbeat/` alone, the rule would keep everything before it, the password
-          # in the userinfo included. A URL with a scheme is taken from the scheme on.
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "ping https://john:hunter2Secret@uptime.example.com/api/v1/heartbeat/SECRETabc123 failed"}
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "SOME_NAME=ste-Fab1catedKey0Opens9N \"ste-Fab1catedKey0Opens9N\" 'ste-Fab1catedKey0Opens9N' ste-Fab1catedKey0Opens9N and ste-Fab1catedKey0Opens9N"}
     outputs:
       - extract_from: "ai_scrub"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[basecradle-router] ping [REDACTED_HEARTBEAT_URL] failed")
+              assert_eq!(.message, "[caddy] SOME_NAME=[REDACTED_API_KEY] \"[REDACTED_API_KEY]\" '[REDACTED_API_KEY]' [REDACTED_API_KEY] and [REDACTED_API_KEY]")
 
-  # --- a bearer word ending a heartbeat run is kept for the bearer rule (basecradle-router#402) ---
-
-  - name: "a bearer word ending a heartbeat run in compact json redacts its token"
-    inputs:
-      - insert_at: "ai_scrub"
-        type: "vrl"
-        source: |
-          # Read past the quote (`scrub_heartbeat_to_quote = false`), the heartbeat match ran to the
-          # end of the space-free run, which ends in `Bearer`, and taken with the URL the word left
-          # its token in the next run, which no rule matched. Read to the quote, as these hosts do,
-          # the URL ends at its `"` and the `auth` field stays, its token taken by the bearer rule.
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": s'{"url":"https://h.example.com/heartbeat/K9","auth":"Bearer eyJhbGciOiJIUzI1NiJ9.e30.SIG"}'}
-    outputs:
-      - extract_from: "ai_scrub"
-        conditions:
-          - type: "vrl"
-            source: |
-              assert_eq!(.message, s'[basecradle-router] {"url":"[REDACTED_HEARTBEAT_URL]","auth":"Bearer [REDACTED]"}')
-
-  - name: "a bearer word ending a heartbeat run in a query value redacts its token"
-    inputs:
-      - insert_at: "ai_scrub"
-        type: "vrl"
-        source: |
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "ping https://h.example.com/x?token=abc/heartbeat/K9&access_token=Bearer eyJhbGciOiJIUzI1NiJ9.e30 failed"}
-    outputs:
-      - extract_from: "ai_scrub"
-        conditions:
-          - type: "vrl"
-            source: |
-              assert_eq!(.message, "[basecradle-router] ping [REDACTED_HEARTBEAT_URL] failed")
-
-  - name: "a bearer word ending a heartbeat run goes with the run in any case"
-    inputs:
-      - insert_at: "ai_scrub"
-        type: "vrl"
-        source: |
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "ping uptime.example.com/heartbeat/K9&auth=BEARER eyJhbGciOiJIUzI1NiJ9.e30 failed"}
-    outputs:
-      - extract_from: "ai_scrub"
-        conditions:
-          - type: "vrl"
-            source: |
-              assert_eq!(.message, "[basecradle-router] ping uptime.example.com[REDACTED_HEARTBEAT_URL] failed")
-
-  - name: "a heartbeat secret glued to a bearer word is redacted whole"
-    inputs:
-      - insert_at: "ai_scrub"
-        type: "vrl"
-        source: |
-          # Glued to a letter or digit, the word may be the secret's own tail, so it is never put
-          # back as captured: a secret whose last letters merely spell it is redacted whole. It may
-          # also be a scheme word glued to a value (`auth=xBearer`), so the fixed word `Bearer`
-          # stands in for it, and the word after it goes as its token (basecradle-router#507).
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "ping https://h.example.com/heartbeat/K9xbearer failed | ping https://h.example.com/heartbeat/K9xbearer"}
-    outputs:
-      - extract_from: "ai_scrub"
-        conditions:
-          - type: "vrl"
-            source: |
-              assert_eq!(.message, "[basecradle-router] ping [REDACTED_HEARTBEAT_URL] | ping [REDACTED_HEARTBEAT_URL]")
-
-  - name: "a doubled bearer scheme after a heartbeat run redacts the token after both"
-    inputs:
-      - insert_at: "ai_scrub"
-        type: "vrl"
-        source: |
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "ping https://h.example.com/heartbeat/K9&auth=Bearer Bearer eyJhbGciOiJIUzI1NiJ9.e30 failed"}
-    outputs:
-      - extract_from: "ai_scrub"
-        conditions:
-          - type: "vrl"
-            source: |
-              assert_eq!(.message, "[basecradle-router] ping [REDACTED_HEARTBEAT_URL] failed")
-
-  - name: "a bearer word ending a heartbeat run at the end of the line goes with the run"
-    inputs:
-      - insert_at: "ai_scrub"
-        type: "vrl"
-        source: |
-          # Nothing follows the word for the bearer rule to take, so the word is all that ships.
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "ping https://h.example.com/heartbeat/K9&auth=Bearer"}
-    outputs:
-      - extract_from: "ai_scrub"
-        conditions:
-          - type: "vrl"
-            source: |
-              assert_eq!(.message, "[basecradle-router] ping [REDACTED_HEARTBEAT_URL]")
-
-  - name: "a bearer word inside a heartbeat run, not ending it, is redacted with the url"
-    inputs:
-      - insert_at: "ai_scrub"
-        type: "vrl"
-        source: |
-          # Only a word that ENDS the run is put back. The run's last six characters here are a
-          # secret, and a bearer word earlier in the run must never put them back.
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "ping https://h.example.com/heartbeat/K9?auth=bearer&sig=Zq7Sec failed"}
-    outputs:
-      - extract_from: "ai_scrub"
-        conditions:
-          - type: "vrl"
-            source: |
-              assert_eq!(.message, "[basecradle-router] ping [REDACTED_HEARTBEAT_URL] failed")
-
-  - name: "a bearer whose value is an assignment redacts the secret after it"
-    inputs:
-      - insert_at: "ai_scrub"
-        type: "vrl"
-        source: |
-          # The bearer rule's token class takes `api_key` and its `=`, so with bearer first the
-          # assignment rule never matched and the secret after `=` shipped.
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "Authorization: Bearer api_key=Zq7SecretFab1cated rejected"}
-    outputs:
-      - extract_from: "ai_scrub"
-        conditions:
-          - type: "vrl"
-            source: |
-              assert_eq!(.message, "[basecradle-router] Authorization: Bearer [REDACTED] rejected")
-
-  - name: "a doubled bearer scheme redacts the token after both"
-    inputs:
-      - insert_at: "ai_scrub"
-        type: "vrl"
-        source: |
-          # A token stored with its scheme and sent with another reads `Bearer Bearer eyJ…`.
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "Authorization: Bearer Bearer eyJhbGciOiJIUzI1NiJ9.e30.abc | AUTH_API_KEY=Bearer Bearer eyJhbGciOiJIUzI1NiJ9.e30.sig | GET /v1/models?api_key=Bearer\tbearer eyJhbGciOiJIUzI1NiJ9 HTTP/1.1"}
-    outputs:
-      - extract_from: "ai_scrub"
-        conditions:
-          - type: "vrl"
-            source: |
-              assert_eq!(.message, "[basecradle-router] Authorization: Bearer [REDACTED] | AUTH_API_KEY='<a value the box redacted>' | GET /v1/models?apiKey=[REDACTED] HTTP/1.1")
-
-  - name: "a query key whose value is a bearer header redacts the token after the scheme"
-    inputs:
-      - insert_at: "ai_scrub"
-        type: "vrl"
-        source: |
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "GET https://example.com/v1?api_key=Bearer eyJhbGciOiJIUzI1NiJ9 rejected"}
-    outputs:
-      - extract_from: "ai_scrub"
-        conditions:
-          - type: "vrl"
-            source: |
-              assert_eq!(.message, "[basecradle-router] GET https://example.com/v1?apiKey=[REDACTED] rejected")
-
-  # --- the Steel key, the api-key query shape and the env dump (moved from tests/test_log_surface.py) ---
-
-  - name: "a steel key in the connect url is redacted and the rest survives"
-    inputs:
-      - insert_at: "ai_scrub"
-        type: "vrl"
-        source: |
-          # Fabricated: the real keys are `ste-` + 99 alphanumerics, so this matches their length.
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "connecting to wss://connect.steel.dev?sessionId=0199a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b&apiKey=ste-Fab1catedFab1catedFab1catedFab1catedFab1catedFab1catedFab1catedFab1catedFab1catedFab1catedFab1cated"}
-    outputs:
-      - extract_from: "ai_scrub"
-        conditions:
-          - type: "vrl"
-            source: |
-              assert_eq!(.message, "[basecradle-router] connecting to wss://connect.steel.dev?sessionId=0199a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b&apiKey=[REDACTED]")
-
-  - name: "the query rule stops at the next parameter"
-    inputs:
-      - insert_at: "ai_scrub"
-        type: "vrl"
-        source: |
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "wss://connect.steel.dev?apiKey=ste-Fab1catedFab1catedFab1catedFab1catedFab1catedFab1catedFab1catedFab1catedFab1catedFab1catedFab1cated&sessionId=0199a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b"}
-    outputs:
-      - extract_from: "ai_scrub"
-        conditions:
-          - type: "vrl"
-            source: |
-              assert_eq!(.message, "[basecradle-router] wss://connect.steel.dev?apiKey=[REDACTED]&sessionId=0199a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b")
-
-  - name: "a steel key outside a url is redacted by its prefix"
-    inputs:
-      - insert_at: "ai_scrub"
-        type: "vrl"
-        source: |
-          # The header form carries no `apiKey=`, so only the `ste-` rule can catch it.
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "POST https://api.steel.dev/v1/sessions steel-api-key: ste-Fab1catedFab1catedFab1catedFab1catedFab1catedFab1catedFab1catedFab1catedFab1catedFab1catedFab1cated"}
-    outputs:
-      - extract_from: "ai_scrub"
-        conditions:
-          - type: "vrl"
-            source: |
-              assert_eq!(.message, "[basecradle-router] POST https://api.steel.dev/v1/sessions steel-api-key: [REDACTED_API_KEY]")
-
-  - name: "the query rule redacts a value of any shape under any spelling of its name"
-    inputs:
-      - insert_at: "ai_scrub"
-        type: "vrl"
-        source: |
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "GET /v1/tools?apiKey=novaOpaqueFabricatedValue0001 \"ok\" | GET /v1/tools?api_key=novaOpaqueFabricatedValue0001 \"ok\" | GET /v1/tools?API-KEY=novaOpaqueFabricatedValue0001 \"ok\" | GET /v1/tools?apikey=novaOpaqueFabricatedValue0001 \"ok\""}
-    outputs:
-      - extract_from: "ai_scrub"
-        conditions:
-          - type: "vrl"
-            source: |
-              # `API-KEY=` holds a bare `KEY=`, a credential's name to the canary (basecradle-router#504),
-              # so the credential rule takes that value first and keeps the name.
-              assert_eq!(.message, "[basecradle-router] GET /v1/tools?apiKey=[REDACTED] \"ok\" | GET /v1/tools?apiKey=[REDACTED] \"ok\" | GET /v1/tools?API-KEY='<a value the box redacted>' \"ok\" | GET /v1/tools?apiKey=[REDACTED] \"ok\"")
-
-  - name: "an env dump api key is redacted whatever its provider"
-    inputs:
-      - insert_at: "ai_scrub"
-        type: "vrl"
-        source: |
-          # The value never ships, even for a provider no prefix rule knows. An upper-case name is the
-          # credential rule's, which keeps the name; the lower-case twin keeps the assignment rule's own
-          # reading tested, which normalises the name.
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "STEEL_API_KEY=novaOpaqueFabricatedValue0001 ANTHROPIC_API_KEY=sk-ant-0000000000000000000000000000000000000000 | steel_api_key=novaOpaqueFabricatedValue0001"}
-    outputs:
-      - extract_from: "ai_scrub"
-        conditions:
-          - type: "vrl"
-            source: |
-              assert_eq!(.message, "[basecradle-router] STEEL_API_KEY='<a value the box redacted>' ANTHROPIC_API_KEY='<a value the box redacted>' | steel_apiKey=[REDACTED]")
-
-  # --- a vendor prefix inside a word is a word -------------------------------------------------
-
-  - name: "an sk- word glued to a letter survives whole"
+  - name: "BSA a key that is the whole message"
     inputs:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "the task-specification-for-this-run is invalid: disk-quota-exceeded-for-org, risk-assessment-pending-review"}
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "BSAFab1catedKey0Opens9Nothi"}
     outputs:
       - extract_from: "ai_scrub"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[basecradle-router] the task-specification-for-this-run is invalid: disk-quota-exceeded-for-org, risk-assessment-pending-review")
+              assert_eq!(.message, "[caddy] [REDACTED_API_KEY]")
 
-  - name: "the issue's short words survive whole"
+  - name: "BSA a key after a name, inside quotes and twice on one line"
     inputs:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "task-specification failed: disk-quota-exceeded, risk-assessment"}
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "SOME_NAME=BSAFab1catedKey0Opens9Nothi \"BSAFab1catedKey0Opens9Nothi\" 'BSAFab1catedKey0Opens9Nothi' BSAFab1catedKey0Opens9Nothi and BSAFab1catedKey0Opens9Nothi"}
     outputs:
       - extract_from: "ai_scrub"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[basecradle-router] task-specification failed: disk-quota-exceeded, risk-assessment")
+              assert_eq!(.message, "[caddy] SOME_NAME=[REDACTED_API_KEY] \"[REDACTED_API_KEY]\" '[REDACTED_API_KEY]' [REDACTED_API_KEY] and [REDACTED_API_KEY]")
 
-  - name: "a word in another script keeps its prefix"
+  - name: "tk_ a key that is the whole message"
     inputs:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "Rísk-assessment-pending-review; Gäste-registrierungssystem-voll"}
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "tk_Fab1catedKey0Opens9Nothing7At"}
     outputs:
       - extract_from: "ai_scrub"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[basecradle-router] Rísk-assessment-pending-review; Gäste-registrierungssystem-voll")
+              assert_eq!(.message, "[caddy] [REDACTED_API_KEY]")
 
-  - name: "a github-token and a user-token prefix inside a word survive whole"
+  - name: "tk_ a key after a name, inside quotes and twice on one line"
     inputs:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "laughs_happilyeverafterandafter abc_uat_unknown"}
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "SOME_NAME=tk_Fab1catedKey0Opens9Nothing7At \"tk_Fab1catedKey0Opens9Nothing7At\" 'tk_Fab1catedKey0Opens9Nothing7At' tk_Fab1catedKey0Opens9Nothing7At and tk_Fab1catedKey0Opens9Nothing7At"}
     outputs:
       - extract_from: "ai_scrub"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[basecradle-router] laughs_happilyeverafterandafter abc_uat_unknown")
+              assert_eq!(.message, "[caddy] SOME_NAME=[REDACTED_API_KEY] \"[REDACTED_API_KEY]\" '[REDACTED_API_KEY]' [REDACTED_API_KEY] and [REDACTED_API_KEY]")
 
-  - name: "a word under the wide basecradle rule survives whole"
+  - name: "bc_uat_ a key that is the whole message"
     inputs:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          # `bc_def_` with a run of eight or more lowercase letters, glued to a letter, is a word.
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "the abc_def_ghijklmnop table"}
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "bc_uat_Fab1catedKey0Opens9N"}
     outputs:
       - extract_from: "ai_scrub"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[basecradle-router] the abc_def_ghijklmnop table")
+              assert_eq!(.message, "[caddy] [REDACTED_BC_TOKEN]")
 
-  - name: "the harness 0.185.0 prefixes inside a word survive whole"
+  - name: "bc_uat_ a key after a name, inside quotes and twice on one line"
     inputs:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          # The harness's own words for its three newest prefixes (basecradle-router#421), and one for
-          # `pplx-`, which it has none of. The `tk_` run takes `_`, so `gtk_window_…` is decided by the
-          # word rule, never by where the run stops.
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "tabl_partitionmaintenancewindow kabl_verbindungsueberwachungsdienst xpplx-abcdefghijklmnopqrstuvwxyz atk_objectgetaccessiblename gtk_window_set_default_size_request"}
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "SOME_NAME=bc_uat_Fab1catedKey0Opens9N \"bc_uat_Fab1catedKey0Opens9N\" 'bc_uat_Fab1catedKey0Opens9N' bc_uat_Fab1catedKey0Opens9N and bc_uat_Fab1catedKey0Opens9N"}
     outputs:
       - extract_from: "ai_scrub"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[basecradle-router] tabl_partitionmaintenancewindow kabl_verbindungsueberwachungsdienst xpplx-abcdefghijklmnopqrstuvwxyz atk_objectgetaccessiblename gtk_window_set_default_size_request")
+              assert_eq!(.message, "[caddy] SOME_NAME=[REDACTED_BC_TOKEN] \"[REDACTED_BC_TOKEN]\" '[REDACTED_BC_TOKEN]' [REDACTED_BC_TOKEN] and [REDACTED_BC_TOKEN]")
 
-  - name: "a word glued by a digit, a combining mark or any script is kept"
+  - name: "bc_isk_ a key that is the whole message"
     inputs:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "7sk-specificationsforall e\u{301}sk-specificationsforall 密sk-specificationsforall"}
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "bc_isk_Fab1catedKey0Opens9N"}
     outputs:
       - extract_from: "ai_scrub"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[basecradle-router] 7sk-specificationsforall e\u{301}sk-specificationsforall 密sk-specificationsforall")
+              assert_eq!(.message, "[caddy] [REDACTED_BC_INTEGRATION_SECRET]")
 
-  - name: "a prefix that holds a digit or a capital is not read as its run"
+  - name: "bc_isk_ a key after a name, inside quotes and twice on one line"
     inputs:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "xr8_abcdefghijklmnopqrstuvwx xAIzaabcdefghijklmnopqrstuvwx | r8_abcdefghijklmnopqrstuvwx"}
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "SOME_NAME=bc_isk_Fab1catedKey0Opens9N \"bc_isk_Fab1catedKey0Opens9N\" 'bc_isk_Fab1catedKey0Opens9N' bc_isk_Fab1catedKey0Opens9N and bc_isk_Fab1catedKey0Opens9N"}
     outputs:
       - extract_from: "ai_scrub"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[basecradle-router] xr8_abcdefghijklmnopqrstuvwx xAIzaabcdefghijklmnopqrstuvwx | [REDACTED_API_KEY]")
+              assert_eq!(.message, "[caddy] SOME_NAME=[REDACTED_BC_INTEGRATION_SECRET] \"[REDACTED_BC_INTEGRATION_SECRET]\" '[REDACTED_BC_INTEGRATION_SECRET]' [REDACTED_BC_INTEGRATION_SECRET] and [REDACTED_BC_INTEGRATION_SECRET]")
 
-  - name: "a word kept by one prefix rule is never cut by another"
-    inputs:
-      - insert_at: "ai_scrub"
-        type: "vrl"
-        source: |
-          # The `sk-` run takes `hf_…` whole and is kept as a word. One rule per pass would read the
-          # `hf_` inside it again, after an underscore, and cut it.
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "task-queue_hf_abcdefghijklmnopqrstuvwx drained"}
-    outputs:
-      - extract_from: "ai_scrub"
-        conditions:
-          - type: "vrl"
-            source: |
-              assert_eq!(.message, "[basecradle-router] task-queue_hf_abcdefghijklmnopqrstuvwx drained")
-
-  # --- a key is still a key, whatever it is glued to -------------------------------------------
-
-  - name: "a glued run with a digit or a capital is redacted however wordlike"
-    inputs:
-      - insert_at: "ai_scrub"
-        type: "vrl"
-        source: |
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "ask-specifications2026 7sk-specifications2026 ésk-Specificationsforall 密sk-Specificationsforall"}
-    outputs:
-      - extract_from: "ai_scrub"
-        conditions:
-          - type: "vrl"
-            source: |
-              assert_eq!(.message, "[basecradle-router] a[REDACTED_API_KEY] 7[REDACTED_API_KEY] é[REDACTED_API_KEY] 密[REDACTED_API_KEY]")
-
-  - name: "an unglued lowercase run is still redacted"
-    inputs:
-      - insert_at: "ai_scrub"
-        type: "vrl"
-        source: |
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "sk-abcdefghijklmnopqr key sk-abcdefghijklmnop x-hf_abcdefghijklmnopqrstuvwx"}
-    outputs:
-      - extract_from: "ai_scrub"
-        conditions:
-          - type: "vrl"
-            source: |
-              assert_eq!(.message, "[basecradle-router] [REDACTED_API_KEY] key [REDACTED_API_KEY] x-[REDACTED_API_KEY]")
-
-  - name: "a github fine-grained token is redacted"
-    inputs:
-      - insert_at: "ai_scrub"
-        type: "vrl"
-        source: |
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "push failed with github_pat_11ABCDEFG0abcdefghij_klmnopqrstuv rejected"}
-    outputs:
-      - extract_from: "ai_scrub"
-        conditions:
-          - type: "vrl"
-            source: |
-              assert_eq!(.message, "[basecradle-router] push failed with [REDACTED_GH_TOKEN] rejected")
-
-  - name: "a basecradle key glued onto another is redacted whole"
-    inputs:
-      - insert_at: "ai_scrub"
-        type: "vrl"
-        source: |
-          # The harness's wide `bc_???_` run takes `_` and `-`, so the second key cannot be cut out
-          # of the first: a narrower run stopped at `_isk_` and shipped `DEF123`.
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "keys bc_uat_ABCbc_isk_DEF123 and bc_isk_Ab3Cd5Ef7Gh9_x-y bc_tok_Ab3Cd5Ef7Gh9 loaded"}
-    outputs:
-      - extract_from: "ai_scrub"
-        conditions:
-          - type: "vrl"
-            source: |
-              assert_eq!(.message, "[basecradle-router] keys [REDACTED_BC_TOKEN] and [REDACTED_BC_INTEGRATION_SECRET] [REDACTED_BC_TOKEN] loaded")
-
-  - name: "a key at the start of the text is redacted"
-    inputs:
-      - insert_at: "ai_scrub"
-        type: "vrl"
-        source: |
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "ghp_Ab3Cd5Ef7Gh9Ij1Kl3Mn rejected"}
-    outputs:
-      - extract_from: "ai_scrub"
-        conditions:
-          - type: "vrl"
-            source: |
-              assert_eq!(.message, "[basecradle-router] [REDACTED_GH_TOKEN] rejected")
-
-  # --- the harness 0.185.0 shapes: refuseless, Perplexity and ntfy (basecradle-router#421) ------
-
-  - name: "a refuseless, a perplexity and an ntfy key are redacted as values"
-    inputs:
-      - insert_at: "ai_scrub"
-        type: "vrl"
-        source: |
-          # The samples are the harness's (tests/test_log_value_cut.py): a 52-character `abl_` key, the
-          # vendor's shape, a `pplx-` key kept shorter than a real one's 48, and a 32-character `tk_`.
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "stage=wake outcome=failed refuseless_key=abl_Kq7Zt2Wm9Rx4Lp6Vn3Hs8Dj5Fb1Gc0Ye7Ua2Ti9Ow4Qe6Nr3 perplexity_key=pplx-Rm4Tq8Zw2Xk6Lp9Vb3Nc7Hd1 ntfy_token=tk_q8m2zr5wk1xt7nb4pv9hc3jd6fs0l"}
-    outputs:
-      - extract_from: "ai_scrub"
-        conditions:
-          - type: "vrl"
-            source: |
-              assert_eq!(.message, "[basecradle-router] stage=wake outcome=failed refuseless_key=[REDACTED_API_KEY] perplexity_key=[REDACTED_API_KEY] ntfy_token=[REDACTED_API_KEY]")
-
-  - name: "a refuseless, a perplexity and an ntfy key are redacted in free text"
-    inputs:
-      - insert_at: "ai_scrub"
-        type: "vrl"
-        source: |
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "refuseless refused the key abl_Kq7Zt2Wm9Rx4Lp6Vn3Hs8Dj5Fb1Gc0Ye7Ua2Ti9Ow4Qe6Nr3, check AI_API_KEY; perplexity refused pplx-Rm4Tq8Zw2Xk6Lp9Vb3Nc7Hd1. ntfy refused tk_q8m2zr5wk1xt7nb4pv9hc3jd6fs0l: unauthorized"}
-    outputs:
-      - extract_from: "ai_scrub"
-        conditions:
-          - type: "vrl"
-            source: |
-              assert_eq!(.message, "[basecradle-router] refuseless refused the key [REDACTED_API_KEY], check AI_API_KEY; perplexity refused [REDACTED_API_KEY]. ntfy refused [REDACTED_API_KEY]: unauthorized")
-
-  - name: "a refuseless, a perplexity and an ntfy key are redacted inside a quoted error body"
-    inputs:
-      - insert_at: "ai_scrub"
-        type: "vrl"
-        source: |
-          # A vendor's quoted error body is the realistic carrier, the harness's case.
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "upstream said \"{\"error\":{\"message\":\"Incorrect API key provided: abl_Kq7Zt2Wm9Rx4Lp6Vn3Hs8Dj5Fb1Gc0Ye7Ua2Ti9Ow4Qe6Nr3\",\"code\":401}}\" perplexity said 'pplx-Rm4Tq8Zw2Xk6Lp9Vb3Nc7Hd1' ntfy said \"{\"token\":\"tk_q8m2zr5wk1xt7nb4pv9hc3jd6fs0l\",\"code\":40101}\""}
-    outputs:
-      - extract_from: "ai_scrub"
-        conditions:
-          - type: "vrl"
-            source: |
-              assert_eq!(.message, "[basecradle-router] upstream said \"{\"error\":{\"message\":\"Incorrect API key provided: [REDACTED_API_KEY]\",\"code\":401}}\" perplexity said '[REDACTED_API_KEY]' ntfy said \"{\"token\":\"[REDACTED_API_KEY]\",\"code\":40101}\"")
+  # --- the seven long prefixes: the key straight after a letter, a colour code and a written-out escape ---
 
-  - name: "an ntfy token in every shape its validator admits is redacted whole"
+  - name: "sk-ant- a key after a letter, a colour code and a written-out escape"
     inputs:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          # ntfy generates lowercase letters and digits, and its validator also admits capitals, `_` and
-          # `-` in a token's 29 characters, so a provisioned token's `-` or `_` never cuts it short.
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "ntfy refused tk_q8m2zr5wk-xt7nb4pv9_hc3jd6fs0: unauthorized | ntfy refused tk_Q8m2zr5wk1xt7nb4pv9hc3jd6fs0l: unauthorized"}
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "risk-ant-Fab1cated_Key-Opens_ \u{1b}[33msk-ant-Fab1cated_Key-Opens_\u{1b}[0m boot\\nsk-ant-Fab1cated_Key-Opens_\\nnext Bearer%20sk-ant-Fab1cated_Key-Opens_"}
     outputs:
       - extract_from: "ai_scrub"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[basecradle-router] ntfy refused [REDACTED_API_KEY]: unauthorized | ntfy refused [REDACTED_API_KEY]: unauthorized")
+              assert_eq!(.message, "[caddy] ri[REDACTED_API_KEY] \u{1b}[33m[REDACTED_API_KEY]\u{1b}[0m boot\\n[REDACTED_API_KEY]\\nnext Bearer%20[REDACTED_API_KEY]")
 
-  - name: "a tk_ identifier not glued to a letter or digit is redacted, as the harness's is"
+  - name: "sk-proj- a key after a letter, a colour code and a written-out escape"
     inputs:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          # The word rule keeps only a match glued to a letter, digit or mark, so after a `.` the run
-          # is read as a token whatever its letters, the residual the harness states for every rule.
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "self.tk_root_window_initialized ok"}
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "task-proj-Fab1cated_Key-Opens_ \u{1b}[33msk-proj-Fab1cated_Key-Opens_\u{1b}[0m boot\\nsk-proj-Fab1cated_Key-Opens_\\nnext Bearer%20sk-proj-Fab1cated_Key-Opens_"}
     outputs:
       - extract_from: "ai_scrub"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[basecradle-router] self.[REDACTED_API_KEY] ok")
+              assert_eq!(.message, "[caddy] ta[REDACTED_API_KEY] \u{1b}[33m[REDACTED_API_KEY]\u{1b}[0m boot\\n[REDACTED_API_KEY]\\nnext Bearer%20[REDACTED_API_KEY]")
 
-  - name: "every prefixed key after every left neighbour is still redacted"
+  - name: "sk-or-v1- a key after a letter, a colour code and a written-out escape"
     inputs:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          # One fabricated key per prefix rule, at the box's own minimum, each with the label its
-          # rule writes.
-          keys = [
-            ["ghp_Ab3Cd5Ef7Gh9Ij1Kl3Mn", "[REDACTED_GH_TOKEN]"],
-            ["ghs_Ab3Cd5Ef7Gh9Ij1Kl3Mn", "[REDACTED_GH_TOKEN]"],
-            ["github_pat_11ABCDEFG0abcdefghij_klmnopqrstuv", "[REDACTED_GH_TOKEN]"],
-            ["bc_uat_K", "[REDACTED_BC_TOKEN]"],
-            ["bc_isk_K", "[REDACTED_BC_INTEGRATION_SECRET]"],
-            ["bc_isk_Ab3Cd5Ef7Gh9", "[REDACTED_BC_INTEGRATION_SECRET]"],
-            ["bc_tok_Ab3Cd5Ef7Gh9", "[REDACTED_BC_TOKEN]"],
-            ["sk-ant-api03-Ab3Cd5Ef7Gh9", "[REDACTED_API_KEY]"],
-            ["sk-or-v1-0f3a9c2b7d4e6f8a", "[REDACTED_API_KEY]"],
-            ["xai-Ab3Cd5Ef7Gh9Ij1K", "[REDACTED_API_KEY]"],
-            ["AIzaAb3Cd5Ef7Gh9Ij1Kl3Mn", "[REDACTED_API_KEY]"],
-            ["hf_Ab3Cd5Ef7Gh9Ij1Kl3Mn", "[REDACTED_API_KEY]"],
-            ["r8_Ab3Cd5Ef7Gh9Ij1Kl3Mn", "[REDACTED_API_KEY]"],
-            ["ste-Ab3Cd5Ef7Gh9Ij1Kl3Mn", "[REDACTED_API_KEY]"],
-            ["abl_Ab3Cd5Ef7Gh9Ij1Kl3Mn", "[REDACTED_API_KEY]"],
-            ["pplx-Ab3Cd5Ef7Gh9Ij1Kl3Mn", "[REDACTED_API_KEY]"],
-            ["tk_Ab3Cd5Ef7Gh9Ij1Kl3Mn", "[REDACTED_API_KEY]"]
-          ]
-          # Every left neighbour a credential can follow, the harness's list. The first group is a
-          # separator; the second ends in a letter, digit or mark (a serialization, a colour code, a
-          # script written without spaces, a word glued on by a bug), which is why no left
-          # boundary can be the test. A real newline and tab sit beside the escaped forms: a multi-line
-          # message is a journald fact, and a key after its newline must still match. The start of
-          # the text has its own test above.
-          neighbours = [
-            "key ", "key\n", "key\t", "key=", "key:", "\"", "OPENAI_KEY_", "x-", "/v1/keys/",
-            "Bearer%20", "key%253D", "key=3D",
-            "body\\n", "\\x22", "\\u0022", "\\U0001f600",
-            "invalid key \u{1b}[33m", "API密钥", "APIキー", "Authorization:Bearer",
-            "2026-11-03T10:00:00Z", "a", "é", "e\u{301}"
-          ]
-          sent = []
-          expected = []
-          for_each(keys) -> |_i, key| {
-            for_each(neighbours) -> |_j, neighbour| {
-              sent = push(sent, neighbour + string!(key[0]))
-              expected = push(expected, neighbour + string!(key[1]))
-            }
-          }
-          . = {
-            "SYSLOG_IDENTIFIER": "basecradle-router",
-            "_UID": "999",
-            "message": join(sent, " "),
-            "expected": "[basecradle-router] " + join(expected, " "),
-            "count": length(sent)
-          }
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "disk-or-v1-Fab1catedKey0Opens9N \u{1b}[33msk-or-v1-Fab1catedKey0Opens9N\u{1b}[0m boot\\nsk-or-v1-Fab1catedKey0Opens9N\\nnext Bearer%20sk-or-v1-Fab1catedKey0Opens9N"}
     outputs:
       - extract_from: "ai_scrub"
         conditions:
           - type: "vrl"
             source: |
-              # Every key and every neighbour was sent: 17 keys after 24 neighbours.
-              assert_eq!(.count, 408)
-              assert_eq!(.message, .expected)
+              assert_eq!(.message, "[caddy] di[REDACTED_API_KEY] \u{1b}[33m[REDACTED_API_KEY]\u{1b}[0m boot\\n[REDACTED_API_KEY]\\nnext Bearer%20[REDACTED_API_KEY]")
 
-  # --- harness 0.186.0: a narrow run never swallows a key glued after it (basecradle-router#423) ---
-
-  - name: "a narrow run glued straight onto a second key is redacted with it"
+  - name: "xai- a key after a letter, a colour code and a written-out escape"
     inputs:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          # The harness's reproducers (basecradle-harness#858). Before the fix the first run took the
-          # letters of the second key's prefix and stopped at its `_` or `-`, and the rest shipped:
-          # `_q8m…`, `_Zx8…`, `-ant-api03-…` and `-Fab1cated…` after the first label. The `xai-` run
-          # was narrow then and is wide since basecradle-router#425; its reproducer stays here.
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "a hf_Ab3Cd5Ef7Gh9Ij1Kl3Mntk_q8m2zr5wk1xt7nb4pv9hc3jd6fs0l b hf_Ab3Cd5Ef7Gh9Ij1Kl3Mnghp_Zx8Yw6Vu4Ts2Rq0Po9Nm7Lk5Ji3Hg1Fe c xai-Fab1catedXaiKey0001sk-ant-api03-Fab1catedKey0001xyz d github_pat_11ABCDEFG0Fab1catedPat_Fab1catedste-Fab1catedFab1catedFab1cated e"}
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "maxai-Fab1cated-Key_Opens-Nothing_At-All-Ever- \u{1b}[33mxai-Fab1cated-Key_Opens-Nothing_At-All-Ever-\u{1b}[0m boot\\nxai-Fab1cated-Key_Opens-Nothing_At-All-Ever-\\nnext Bearer%20xai-Fab1cated-Key_Opens-Nothing_At-All-Ever-"}
     outputs:
       - extract_from: "ai_scrub"
         conditions:
           - type: "vrl"
             source: |
-              # `xai-`'s run is wide since basecradle-router#425, so it takes the glued key whole,
-              # as a wide run always did.
-              assert_eq!(.message, "[basecradle-router] a [REDACTED_API_KEY] b [REDACTED_API_KEY] c [REDACTED_API_KEY] d [REDACTED_GH_TOKEN] e")
+              assert_eq!(.message, "[caddy] ma[REDACTED_API_KEY] \u{1b}[33m[REDACTED_API_KEY]\u{1b}[0m boot\\n[REDACTED_API_KEY]\\nnext Bearer%20[REDACTED_API_KEY]")
 
-  - name: "a third key glued onto the second goes with it"
+  - name: "pplx- a key after a letter, a colour code and a written-out escape"
     inputs:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "chain hf_Ab3Cd5Ef7Gh9Ij1Kl3Mnghp_Zx8Yw6Vu4Ts2Rq0Po9Nm7Lk5Ji3Hg1Feste-Fab1catedFab1catedFab1cated rejected"}
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "xpplx-Fab1catedKey0Opens9N \u{1b}[33mpplx-Fab1catedKey0Opens9N\u{1b}[0m boot\\npplx-Fab1catedKey0Opens9N\\nnext Bearer%20pplx-Fab1catedKey0Opens9N"}
     outputs:
       - extract_from: "ai_scrub"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[basecradle-router] chain [REDACTED_API_KEY] rejected")
+              assert_eq!(.message, "[caddy] x[REDACTED_API_KEY] \u{1b}[33m[REDACTED_API_KEY]\u{1b}[0m boot\\n[REDACTED_API_KEY]\\nnext Bearer%20[REDACTED_API_KEY]")
 
-  - name: "a glued match takes the label of its first key"
+  - name: "bc_uat_ a key after a letter, a colour code and a written-out escape"
     inputs:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "ghp_Zx8Yw6Vu4Ts2Rq0Po9Nm7Lk5Ji3Hg1Fehf_Ab3Cd5Ef7Gh9Ij1Kl3Mn | hf_Ab3Cd5Ef7Gh9Ij1Kl3Mnghp_Zx8Yw6Vu4Ts2Rq0Po9Nm7Lk5Ji3Hg1Fe"}
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "abc_uat_Fab1catedKey0Opens9N \u{1b}[33mbc_uat_Fab1catedKey0Opens9N\u{1b}[0m boot\\nbc_uat_Fab1catedKey0Opens9N\\nnext Bearer%20bc_uat_Fab1catedKey0Opens9N"}
     outputs:
       - extract_from: "ai_scrub"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[basecradle-router] [REDACTED_GH_TOKEN] | [REDACTED_API_KEY]")
+              assert_eq!(.message, "[caddy] a[REDACTED_BC_TOKEN] \u{1b}[33m[REDACTED_BC_TOKEN]\u{1b}[0m boot\\n[REDACTED_BC_TOKEN]\\nnext Bearer%20[REDACTED_BC_TOKEN]")
 
-  - name: "a match that took a glued key is never kept as a word"
+  - name: "bc_isk_ a key after a letter, a colour code and a written-out escape"
     inputs:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          # The harness's first-pass defect, caught in its review: glued to a letter and all lowercase,
-          # the chain read as one word and was kept whole, the `-sk-…` key after it included, which
-          # the scrub before the fix redacted on its own. The box's `sk-` run needs 16.
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "see xhf_abcdefghijklmnopqrstuvwghp_abcdefghijklmnopqrstuvw-sk-cdefghijklmnopqrs end"}
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "abc_isk_Fab1catedKey0Opens9N \u{1b}[33mbc_isk_Fab1catedKey0Opens9N\u{1b}[0m boot\\nbc_isk_Fab1catedKey0Opens9N\\nnext Bearer%20bc_isk_Fab1catedKey0Opens9N"}
     outputs:
       - extract_from: "ai_scrub"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[basecradle-router] see x[REDACTED_API_KEY] end")
+              assert_eq!(.message, "[caddy] a[REDACTED_BC_INTEGRATION_SECRET] \u{1b}[33m[REDACTED_BC_INTEGRATION_SECRET]\u{1b}[0m boot\\n[REDACTED_BC_INTEGRATION_SECRET]\\nnext Bearer%20[REDACTED_BC_INTEGRATION_SECRET]")
 
-  - name: "a narrow run with no whole key glued after it matches as it always did"
+  - name: "xai- a management key, its underscore included, goes whole"
     inputs:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          # A word with no key glued on is still a word, and a glued remainder shorter than its own
-          # rule's minimum is no key, so the run stops at the `_` as before.
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "xhf_abcdefghijklmnopqrstuvw kept | hf_Ab3Cd5Ef7Gh9Ij1Kl3Mnghp_short cut"}
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "key=xai-Fab1c_Ab3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3d next=1"}
     outputs:
       - extract_from: "ai_scrub"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[basecradle-router] xhf_abcdefghijklmnopqrstuvw kept | [REDACTED_API_KEY]_short cut")
-
-  # --- an xAI management key, whose run holds a `_` or `-` (basecradle-router#425) -----------------
+              assert_eq!(.message, "[caddy] key=[REDACTED_API_KEY] next=1")
 
-  - name: "an xai management key is redacted whole in a value in prose and in a quoted error body"
-    inputs:
-      - insert_at: "ai_scrub"
-        type: "vrl"
-        source: |
-          # The `xai_account_balance` tool's credential: `xai-`, five alphanumerics, a `_` or `-`,
-          # then an 80-character run, 90 characters in all (fabricated). With an alphanumeric run the
-          # rule matched none of it, because five characters is under the minimum and the run stopped
-          # at the `_`, so the whole key shipped. The run takes the harness's class now.
-          . = {"SYSLOG_IDENTIFIER": "basecradle-wake-nova", "_UID": "1001", "message": "XAI_MANAGEMENT_KEY=xai-Fab1c_Fab1catedXaiMgmtKey0Fab1catedXaiMgmtKey0Fab1catedXaiMgmtKey0Fab1catedXaiMgmtKey0 | balance lookup with xai-Fab1c-Fab1catedXaiMgmtKey0Fab1catedXaiMgmtKey0Fab1catedXaiMgmtKey0Fab1catedXaiMgmtKey0 failed | xai said {\"error\":\"Incorrect API key provided: xai-Fab1c_Fab1catedXaiMgmtKey0Fab1catedXaiMgmtKey0Fab1catedXaiMgmtKey0Fab1catedXaiMgmtKey0\",\"code\":\"invalid_api_key\"} | body=\"{\\\"key\\\":\\\"xai-Fab1c-Fab1catedXaiMgmtKey0Fab1catedXaiMgmtKey0Fab1catedXaiMgmtKey0Fab1catedXaiMgmtKey0\\\"}\""}
-    outputs:
-      - extract_from: "ai_scrub"
-        conditions:
-          - type: "vrl"
-            source: |
-              assert_eq!(.message, "[basecradle-wake-nova] XAI_MANAGEMENT_KEY='<a value the box redacted>' | balance lookup with [REDACTED_API_KEY] failed | xai said {\"error\":\"Incorrect API key provided: [REDACTED_API_KEY]\",\"code\":\"invalid_api_key\"} | body=\"{\\\"key\\\":\\\"[REDACTED_API_KEY]\\\"}\"")
+  # --- a near miss of each rule ships as it came: a word and a tail one short; the four short prefixes
+  # match only at a word's start, so one inside a word or straight after a colour code too ---
 
-  - name: "a wide xai run keeps the word rule and takes a key glued after it"
+  - name: "sk-ant- a near miss ships exactly as it came"
     inputs:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          # Glued to a letter, a management key is still redacted: its run holds digits and capitals.
-          # A lowercase word that holds `xai-` is still a word, now with its `_` and `-` read as part
-          # of the run. A key glued after a wide run goes with it, as it does for `sk-`.
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "KEYxai-Fab1c_Fab1catedXaiMgmtKey0Fab1catedXaiMgmtKey0Fab1catedXaiMgmtKey0Fab1catedXaiMgmtKey0 | maxai-pipeline_stage-runner kept | xai-Fab1c_Fab1catedXaiMgmtKey0Fab1catedXaiMgmtKey0Fab1catedXaiMgmtKey0Fab1catedXaiMgmtKey0hf_Ab3Cd5Ef7Gh9Ij1Kl3Mn end"}
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "sk-antelope sk-ant-Fab1cated_Key-Opens"}
     outputs:
       - extract_from: "ai_scrub"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[basecradle-router] KEY[REDACTED_API_KEY] | maxai-pipeline_stage-runner kept | [REDACTED_API_KEY] end")
+              assert_eq!(.message, "[caddy] sk-antelope sk-ant-Fab1cated_Key-Opens")
 
-  - name: "a wide xai run is redacted from the box minimum of 16 with its _ and -"
+  - name: "sk-proj- a near miss ships exactly as it came"
     inputs:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          # The box's minimum is 16 (the harness's is 8, as for `sk-`): a run of 16 that holds a `_`
-          # and a `-` is redacted, and one of 15 is under it and ships. A lowercase `xai-` name at a
-          # word's start is now read as a key, as the harness reads it: the scrub errs toward
-          # redaction.
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "a xai-Ab3_Cd5-Ef7Gh9Ij b xai-Ab3_Cd5-Ef7Gh9I c using xai-compatible-endpoint-v2 now"}
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "sk-projection sk-proj-Fab1cated_Key-Opens"}
     outputs:
       - extract_from: "ai_scrub"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[basecradle-router] a [REDACTED_API_KEY] b xai-Ab3_Cd5-Ef7Gh9I c using [REDACTED_API_KEY] now")
+              assert_eq!(.message, "[caddy] sk-projection sk-proj-Fab1cated_Key-Opens")
 
-  # --- harness 0.186.0: an x-api-key header value, redacted by its name (basecradle-router#423) ---
-
-  - name: "an x-api-key header value is redacted in every form it travels in"
+  - name: "sk-or-v1- a near miss ships exactly as it came"
     inputs:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          # Wiro's key has no stated shape, so only the header's name can find it (basecradle-harness#861):
-          # a header dump, JSON, JSON inside a JSON string, a Ruby hash either way, a Python header
-          # tuple and its bytes form, any case, `_` for either hyphen. A `=>` glued to the name is the
-          # case that needs this rule to run before the assignment rule, which would take it as `key=`.
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "x-api-key: novaWiroFabricatedKey0001 | {\"x-api-key\": \"novaWiroFabricatedKey0001\"} | body=\"{\\\"x-api-key\\\":\\\"novaWiroFabricatedKey0001\\\"}\" | {\"x-api-key\"=>\"novaWiroFabricatedKey0001\"} | x-api-key => novaWiroFabricatedKey0001 | x-api-key=>novaWiroFabricatedKey0001 | ('x-api-key', 'novaWiroFabricatedKey0001') | (b'x-api-key', b'novaWiroFabricatedKey0001') | X-API-KEY: novaWiroFabricatedKey0001 | X_Api_Key: novaWiroFabricatedKey0001 | x-apikey: novaWiroFabricatedKey0001"}
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "sk-or-v10 sk-or-v1-Fab1catedKey0Opens9"}
     outputs:
       - extract_from: "ai_scrub"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[basecradle-router] x-api-key: [REDACTED] | {\"x-api-key: [REDACTED]\"} | body=\"{\\\"x-api-key: [REDACTED]\\\"}\" | {\"x-api-key: [REDACTED]\"} | x-api-key: [REDACTED] | x-api-key: [REDACTED] | ('x-api-key: [REDACTED]') | (b'x-api-key: [REDACTED]') | x-api-key: [REDACTED] | x-api-key: [REDACTED] | x-api-key: [REDACTED]")
+              assert_eq!(.message, "[caddy] sk-or-v10 sk-or-v1-Fab1catedKey0Opens9")
 
-  - name: "an x-api-key value that is a bearer header is taken with its token"
+  - name: "xai- a near miss ships exactly as it came"
     inputs:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          # A bearer header glued to the value would end it at the scheme word and leave the token.
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "x-api-key: Bearer eyJhbGciOiJIUzI1NiJ9.e30 | x-api-key: KBearer eyJhbGciOiJIUzI1NiJ9.e30 | \"x-api-key\": \"Bearer Bearer eyJhbGciOiJIUzI1NiJ9.e30\""}
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "xai-compatible-endpoint-v2 xai-Fab1cated-Key_Opens-Nothing_At-All-Ever"}
     outputs:
       - extract_from: "ai_scrub"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[basecradle-router] x-api-key: [REDACTED] | x-api-key: [REDACTED] | \"x-api-key: [REDACTED]\"")
+              assert_eq!(.message, "[caddy] xai-compatible-endpoint-v2 xai-Fab1cated-Key_Opens-Nothing_At-All-Ever")
 
-  - name: "a bare x-api-key is a word and the unquoted assignment stays the api-key rule's"
+  - name: "abl_ a near miss ships exactly as it came"
     inputs:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "missing x-api-key header | set X-API-Key=novaWiroFabricatedKey0001 first"}
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "abl_table abl_Fab1catedKey0Opens9 enabl_Fab1catedKey0Opens9N \u{1b}[33mabl_Fab1catedKey0Opens9N"}
     outputs:
       - extract_from: "ai_scrub"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[basecradle-router] missing x-api-key header | set X-apiKey=[REDACTED] first")
+              assert_eq!(.message, "[caddy] abl_table abl_Fab1catedKey0Opens9 enabl_Fab1catedKey0Opens9N \u{1b}[33mabl_Fab1catedKey0Opens9N")
 
-  # --- harness 0.186.0: a quoted api-key value and a glued bearer (basecradle-router#423) ---------
-
-  - name: "an api-key value that opens with a quote is redacted"
+  - name: "pplx- a near miss ships exactly as it came"
     inputs:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          # Before the fix the value could not start at the quote, so the rule matched nothing.
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "loaded NOVA_API_KEY=\"novaOpaqueFabricatedValue0001\" from env | loaded nova_api_key=\"novaOpaqueFabricatedValue0001\" from env"}
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "pplx-online pplx-Fab1catedKey0Opens9"}
     outputs:
       - extract_from: "ai_scrub"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[basecradle-router] loaded NOVA_API_KEY='<a value the box redacted>' from env | loaded nova_apiKey=[REDACTED]\" from env")
+              assert_eq!(.message, "[caddy] pplx-online pplx-Fab1catedKey0Opens9")
 
-  - name: "a bearer header glued to an api-key value goes with it"
+  - name: "ste- a near miss ships exactly as it came"
     inputs:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          # Before the fix the value ended at `KBearer`, and the token after the space shipped. The
-          # box carries no `token=` query rule, so there the bearer rule takes the token alone.
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "AUTH_API_KEY=KBearer eyJhbGciOiJIUzI1NiJ9.e30 | GET /v1?api_key=KBearer eyJhbGciOiJIUzI1NiJ9 HTTP/1.1 | GET /v1?token=KBearer eyJhbGciOiJIUzI1NiJ9 HTTP/1.1"}
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "ste-by-step ste-Fab1catedKey0Opens9 taste-Fab1catedKey0Opens9N \u{1b}[33mste-Fab1catedKey0Opens9N"}
     outputs:
       - extract_from: "ai_scrub"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[basecradle-router] AUTH_API_KEY='<a value the box redacted>' | GET /v1?apiKey=[REDACTED] HTTP/1.1 | GET /v1?token=[REDACTED] HTTP/1.1")
-
-  # --- harness 0.186.0: a heartbeat URL never takes a kv value's closing quote (basecradle-router#423)
+              assert_eq!(.message, "[caddy] ste-by-step ste-Fab1catedKey0Opens9 taste-Fab1catedKey0Opens9N \u{1b}[33mste-Fab1catedKey0Opens9N")
 
-  - name: "a quoted heartbeat url keeps its closing quote before the next field and at the end"
+  - name: "BSA a near miss ships exactly as it came"
     inputs:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "stage=ping url=\"https://uptime.example.com/api/v1/heartbeat/K9fab1catedSecret\" outcome=failed next=\"https://uptime.example.com/api/v1/heartbeat/K8fab1catedSecret\""}
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "BSAFE BSAFab1catedKey0Opens9Noth xBSAFab1catedKey0Opens9Nothi \u{1b}[33mBSAFab1catedKey0Opens9Nothi"}
     outputs:
       - extract_from: "ai_scrub"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[basecradle-router] stage=ping url=\"[REDACTED_HEARTBEAT_URL]\" outcome=failed next=\"[REDACTED_HEARTBEAT_URL]\"")
+              assert_eq!(.message, "[caddy] BSAFE BSAFab1catedKey0Opens9Noth xBSAFab1catedKey0Opens9Nothi \u{1b}[33mBSAFab1catedKey0Opens9Nothi")
 
-  - name: "a coloured or multi-line kv value keeps its closing quote"
+  - name: "tk_ a near miss ships exactly as it came"
     inputs:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "\u{1b}[31murl=\"https://h.example.com/heartbeat/K9fab1cated\"\u{1b}[0m next=1 | url=\"https://h.example.com/heartbeat/K9fab1cated\" \u{1b}[32moutcome=ok | url=\"https://h.example.com/heartbeat/K9fab1cated\"\nsecond line"}
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "tk_identifier tk_Fab1catedKey0Opens9Nothing7A atk_Fab1catedKey0Opens9Nothing7At \u{1b}[33mtk_Fab1catedKey0Opens9Nothing7At"}
     outputs:
       - extract_from: "ai_scrub"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[basecradle-router] \u{1b}[31murl=\"[REDACTED_HEARTBEAT_URL]\"\u{1b}[0m next=1 | url=\"[REDACTED_HEARTBEAT_URL]\" \u{1b}[32moutcome=ok | url=\"[REDACTED_HEARTBEAT_URL]\"\nsecond line")
+              assert_eq!(.message, "[caddy] tk_identifier tk_Fab1catedKey0Opens9Nothing7A atk_Fab1catedKey0Opens9Nothing7At \u{1b}[33mtk_Fab1catedKey0Opens9Nothing7At")
 
-  - name: "a quoted url ends at its quote and is redacted from the scheme on with nothing after its path"
+  - name: "bc_uat_ a near miss ships exactly as it came"
     inputs:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          # Read to the quote (`scrub_heartbeat_to_quote = true`), a quote followed by prose stays,
-          # as a kv value's closing quote does. A quoted URL with nothing after `/heartbeat/` is
-          # still redacted from the scheme on (the harness keeps it), because that match is what
-          # keeps userinfo from shipping.
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "said \"https://h.example.com/heartbeat/K9fab1cated\" twice | url=\"https://john:hunter2@uptime.example.com/api/v1/heartbeat/\" next=1"}
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "bc_uat_token bc_uat_Fab1catedKey0Opens9"}
     outputs:
       - extract_from: "ai_scrub"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[basecradle-router] said \"[REDACTED_HEARTBEAT_URL]\" twice | url=\"[REDACTED_HEARTBEAT_URL]\" next=1")
+              assert_eq!(.message, "[caddy] bc_uat_token bc_uat_Fab1catedKey0Opens9")
 
-  # --- a bearer header's token is taken whole, quoted or not (basecradle-router#507) ----------
-
-  - name: "a quoted bearer token is taken whole (basecradle-harness#929)"
+  - name: "bc_isk_ a near miss ships exactly as it came"
     inputs:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          # Outside a credential-named assignment nothing else on the box reads this token, so before
-          # basecradle-router#507 both lines shipped it.
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "auth: Bearer 'eyJhbGciOiJIUzI1NiJ9.e30.fabricatedSig' next=1 | auth: Bearer \"eyJhbGciOiJIUzI1NiJ9.e30.fabricatedSig\" next=1"}
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "bc_isk_secret bc_isk_Fab1catedKey0Opens9"}
     outputs:
       - extract_from: "ai_scrub"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[basecradle-router] auth: Bearer [REDACTED] next=1 | auth: Bearer [REDACTED] next=1")
+              assert_eq!(.message, "[caddy] bc_isk_secret bc_isk_Fab1catedKey0Opens9")
 
-  - name: "a doubled or glued scheme word before a quoted token goes with it"
-    inputs:
-      - insert_at: "ai_scrub"
-        type: "vrl"
-        source: |
-          # Rule 3: while the word read as the token ends in `bearer`, the next word is the token, a
-          # glued one (`x.Bearer`, `"q"bearer`) or an escaped one (`\"Bearer`) included.
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "auth: Bearer Bearer 'eyJhbGciOiJIUzI1NiJ9.e30.fabricatedSig' next=1 | auth: Bearer x.Bearer \"eyJhbGciOiJIUzI1NiJ9.e30.fabricatedSig\" next=1 | auth: KBearer\t'eyJhbGciOiJIUzI1NiJ9.e30.fabricatedSig' next=1 | auth: Bearer \"q\"bearer 'eyJhbGciOiJIUzI1NiJ9.e30.fabricatedSig' next=1 | auth: Bearer \\\"Bearer eyJhbGciOiJIUzI1NiJ9.e30.fabricatedSig next=1"}
-    outputs:
-      - extract_from: "ai_scrub"
-        conditions:
-          - type: "vrl"
-            source: |
-              assert_eq!(.message, "[basecradle-router] auth: Bearer [REDACTED] next=1 | auth: Bearer [REDACTED] next=1 | auth: KBearer [REDACTED] next=1 | auth: Bearer [REDACTED] next=1 | auth: Bearer [REDACTED] next=1")
+  # --- a line no rule matches ships exactly as it came ---
 
-  - name: "a token's piece left open runs on to its line's next quote, the next word with it"
+  - name: "a name and a value with no listed format ships exactly as it came"
     inputs:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          # Rule 3: whatever word is read as the token, if it ends in a scheme word, the next word
-          # is the token. A word whose piece never closes (`'q'` then an open backquote) was read
-          # as the token itself, and the token after it shipped (the NOC's differential, #507).
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "auth: Bearer 'q'`Bearer eyJhbGciOiJIUzI1NiJ9.e30.fabricatedSig next=1 | auth: Bearer \"q\"'Bearer eyJhbGciOiJIUzI1NiJ9.e30.fabricatedSig next=1 | auth: Bearer \u{24}(\"\t)Bearer eyJhbGciOiJIUzI1NiJ9.e30.fabricatedSig next=1 | auth: Bearer ```KBearer eyJhbGciOiJIUzI1NiJ9.e30.fabricatedSig next=1 | auth: Bearer \"\"K)`Bearer eyJhbGciOiJIUzI1NiJ9.e30.fabricatedSig next=1"}
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "STEEL_PASSWORD=Fab1catedValue01 API_KEY=\"Fab1cated Value 02\" next=1"}
     outputs:
       - extract_from: "ai_scrub"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[basecradle-router] auth: Bearer [REDACTED] next=1 | auth: Bearer [REDACTED] next=1 | auth: Bearer [REDACTED] next=1")
+              assert_eq!(.message, "[caddy] STEEL_PASSWORD=Fab1catedValue01 API_KEY=\"Fab1cated Value 02\" next=1")
 
-  - name: "a quote left open takes the token to the end of its line"
+  - name: "a bearer header ships exactly as it came"
     inputs:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          # No closing quote is trusted: the token runs to its line's end, and the next line stays.
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "auth: Bearer 'eyJhbGciOiJIUzI1NiJ9.e30.fabricatedSig next=1\nnext line"}
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "Authorization: Bearer eyJFab1cated.eyJFab1cated.Fab1catedSig"}
     outputs:
       - extract_from: "ai_scrub"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[basecradle-router] auth: Bearer [REDACTED]\nnext line")
+              assert_eq!(.message, "[caddy] Authorization: Bearer eyJFab1cated.eyJFab1cated.Fab1catedSig")
 
-  - name: "an escaped quote takes the rest of its word, compact json after it included"
+  - name: "an x-api-key header ships exactly as it came"
     inputs:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "{\"auth\":\"Bearer \\\"eyJhbGciOiJIUzI1NiJ9.e30.fabricatedSig\\\"\"} next=1"}
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "{\"x-api-key\": \"K9Fab1catedHeaderValue\"}"}
     outputs:
       - extract_from: "ai_scrub"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[basecradle-router] {\"auth\":\"Bearer [REDACTED] next=1")
+              assert_eq!(.message, "[caddy] {\"x-api-key\": \"K9Fab1catedHeaderValue\"}")
 
-  - name: "a dollar-sign quote or a substitution is the token"
+  - name: "a github token ships exactly as it came"
     inputs:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "auth: Bearer \u{24}'eyJhbGciOiJIUzI1NiJ9.e30.fabricatedSig' next=1 | auth: Bearer \u{24}(cat /run/eyJhbGciOiJIUzI1NiJ9.e30.fabricatedSig) next=1 | auth: Bearer \u{24}{eyJhbGciOiJIUzI1NiJ9.e30.fabricatedSig} next=1"}
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "ghp_Fab1catedFab1catedFab1catedFab1cated00 ghs_Fab1catedFab1catedFab1catedFab1cated00"}
     outputs:
       - extract_from: "ai_scrub"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[basecradle-router] auth: Bearer [REDACTED] next=1 | auth: Bearer [REDACTED] next=1 | auth: Bearer [REDACTED] next=1")
+              assert_eq!(.message, "[caddy] ghp_Fab1catedFab1catedFab1catedFab1cated00 ghs_Fab1catedFab1catedFab1catedFab1cated00")
 
-  - name: "a short bearer word is a token on the box and the words after it stay"
+  - name: "a private key in its armor ships exactly as it came"
     inputs:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          # The box takes a token of any length; the source needs eight, so there the words stay too.
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "Bearer token missing"}
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "-----BEGIN PRIVATE KEY-----\nFab1catedFab1catedFab1catedFab1cated\n-----END PRIVATE KEY-----"}
     outputs:
       - extract_from: "ai_scrub"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[basecradle-router] Bearer [REDACTED] missing")
+              assert_eq!(.message, "[caddy] -----BEGIN PRIVATE KEY-----\nFab1catedFab1catedFab1catedFab1cated\n-----END PRIVATE KEY-----")
 
-  - name: "a token in any other bracket is read by neither layer"
+  - name: "a heartbeat url ships exactly as it came"
     inputs:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "auth: Bearer (eyJhbGciOiJIUzI1NiJ9) next=1"}
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "curl https://uptime.example.com/api/v1/heartbeat/Fab1catedHeartbeat01"}
     outputs:
       - extract_from: "ai_scrub"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[basecradle-router] auth: Bearer (eyJhbGciOiJIUzI1NiJ9) next=1")
+              assert_eq!(.message, "[caddy] curl https://uptime.example.com/api/v1/heartbeat/Fab1catedHeartbeat01")
 
-  - name: "an x-api-key or api-key value ending in a scheme word goes with the bearer token after it"
+  - name: "a uuid ships exactly as it came"
     inputs:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          # Those rules run before the bearer rule. A value ending at a scheme word with a blank after it
-          # is redacted, and the fixed word `Bearer` is put back, so the bearer rule reads the header after
-          # it; taking the scheme word as the value, they once left a quoted token after it to no rule.
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "x-api-key: Bearer 'eyJhbGciOiJIUzI1NiJ9.e30.fabricatedSig' next=1 | x-api-key: KBearer \"eyJhbGciOiJIUzI1NiJ9.e30.fabricatedSig\" next=1 | api_key=Bearer \"eyJhbGciOiJIUzI1NiJ9.e30.fabricatedSig\" next=1 | api_key=KBearer 'eyJhbGciOiJIUzI1NiJ9.e30.fabricatedSig' next=1 | api_key=Bearer \\\"eyJhbGciOiJIUzI1NiJ9.e30.fabricatedSig\\\" next=1 | x-api-key: Bearer \u{24}(cat eyJhbGciOiJIUzI1NiJ9.e30.fabricatedSig) next=1"}
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "delivery=0192f3a4-5b6c-7d8e-9f01-00000000000a"}
     outputs:
       - extract_from: "ai_scrub"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[basecradle-router] x-api-key: [REDACTED] next=1 | x-api-key: [REDACTED] next=1 | apiKey=[REDACTED] next=1 | apiKey=[REDACTED] next=1 | apiKey=[REDACTED] next=1 | x-api-key: [REDACTED] next=1")
+              assert_eq!(.message, "[caddy] delivery=0192f3a4-5b6c-7d8e-9f01-00000000000a")
 
-  - name: "a header after an x-api-key value ending in a scheme word still loses its value"
+  - name: "64 hex characters ships exactly as it came"
     inputs:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          # Read inside the first value, the bearer header's quoted token would be the second label,
-          # and the second value would go to no rule. Put back, the scheme word is read only after
-          # the second header is redacted, so both values go.
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "{\"x-api-key\": \"Bearer \", \"x-api-key\": \"K9fabricatedWiroKey01\"} | ('x-api-key', 'Bearer ', 'x-api-key', 'K9fabricatedWiroKey02')"}
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": "sha256=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}
     outputs:
       - extract_from: "ai_scrub"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[basecradle-router] {\"x-api-key: [REDACTED]")
+              assert_eq!(.message, "[caddy] sha256=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
 
-  - name: "a value word after scheme words is read whole before any glued header"
+  - name: "an empty message ships exactly as it came"
     inputs:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          # Scheme words, then the value, is tried first, as it always was: tried first, a glued
-          # header with no scheme word before it read `KBearerX` as an eight-character token and
-          # left `=fabricatedSecret01` to no rule.
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "x-api-key: Bearer KBearerX=fabricatedSecret01 next=1 | \"x-api-key\": \"Bearer\tKBearerapi_key=fabricatedSecret02\" | ?api_key=Bearer\tBearer x.Bearer=fabricatedSecret03 next=1"}
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": ""}
     outputs:
       - extract_from: "ai_scrub"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[basecradle-router] x-api-key: [REDACTED] next=1 | \"x-api-key: [REDACTED]\" | ?apiKey=[REDACTED] next=1")
+              assert_eq!(.message, "[caddy] ")
 
-  - name: "a scheme word glued to a heartbeat run goes with the run and its token"
+  - name: "a message of 300000 characters ships exactly as it came"
     inputs:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          # A word glued to a letter or digit may be the secret's own tail, so it is never put back as
-          # captured: the fixed word stands in for it, and the bearer rule takes the token after it.
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "ping https://h.example.com/heartbeat/K9&auth=xBearer 'eyJhbGciOiJIUzI1NiJ9.e30.fabricatedSig' failed | ping https://h.example.com/heartbeat/K9&auth=xBearer eyJhbGciOiJIUzI1NiJ9.e30.fabricatedSig failed"}
+          long = "a"; long = replace(long, "a", "aaaaaaaaaa"); long = replace(long, "a", "aaaaaaaaaa"); long = replace(long, "a", "aaaaaaaaaa"); long = replace(long, "a", "aaaaaaaaaa"); long = replace(long, "a", "aaaaaaaaaa"); . = {"SYSLOG_IDENTIFIER": "caddy", "message": long + long + long}
     outputs:
       - extract_from: "ai_scrub"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[basecradle-router] ping [REDACTED_HEARTBEAT_URL] failed | ping [REDACTED_HEARTBEAT_URL] failed")
+              long = "a"; long = replace(long, "a", "aaaaaaaaaa"); long = replace(long, "a", "aaaaaaaaaa"); long = replace(long, "a", "aaaaaaaaaa"); long = replace(long, "a", "aaaaaaaaaa"); long = replace(long, "a", "aaaaaaaaaa")
+              assert_eq!(length(string!(.message)), 300008)
+              assert!(.message == "[caddy] " + long + long + long)
 
-  # --- a private key's armor, to the harness's definition (basecradle-router#573) ---------------
+  # --- a message that is not text ships as its JSON text, and its event is not dropped ---
 
-  - name: "a private key's closed armor goes whole, whatever stands between its lines"
+  - name: "a message that is an object ships as its json text"
     inputs:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          # basecradle-router#573: the closed reading, a BEGIN line to the first END line after it.
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "loaded key -----BEGIN RSA PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCfabricatedPrivateKey0001BKcwggSjAgEAAoIB\nAQDFab1catedQ7ZkW9xDiffVq3Lm8Rt0\nq3Lm8Rt\n-----END RSA PRIVATE KEY----- from disk"}
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": {"text": "a\nsk-ant-Fab1cated_Key-Opens_", "n": 1}}
     outputs:
       - extract_from: "ai_scrub"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[basecradle-router] loaded key [REDACTED_PRIVATE_KEY] from disk")
+              assert_eq!(.message, "[caddy] {\"n\":1,\"text\":\"a\\n[REDACTED_API_KEY]\"}")
 
-  - name: "a private key's armor inside a json string goes to the string's closing quote"
+  - name: "a message that is a list ships as its json text"
     inputs:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          # The escaped line breaks after the armor go with it, so the line stays JSON.
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "{\"key\":\"-----BEGIN PRIVATE KEY-----\\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCfabricatedPrivateKey0001BKcwggSjAgEAAoIB\\nAQDFab1catedQ7ZkW9xDiffVq3Lm8Rt0\\n-----END PRIVATE KEY-----\\n\",\"n\":1}"}
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": ["started", 7]}
     outputs:
       - extract_from: "ai_scrub"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[basecradle-router] {\"key\":\"[REDACTED_PRIVATE_KEY]\",\"n\":1}")
+              assert_eq!(.message, "[caddy] [\"started\",7]")
 
-  - name: "a private key's armor cut after its body goes from its begin line"
+  - name: "a message that is a number ships as its json text"
     inputs:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          # The never-closed reading: the BEGIN line and each escaped line of at least sixteen after it.
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "-----BEGIN OPENSSH PRIVATE KEY-----\\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCfabricatedPrivateKey0001BKcwggSjAgEAAoIB\\nAQDFab1catedQ7ZkW9xDiffVq3Lm8Rt0... [truncated]"}
+          . = {"SYSLOG_IDENTIFIER": "caddy", "message": 7}
     outputs:
       - extract_from: "ai_scrub"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[basecradle-router] [REDACTED_PRIVATE_KEY]... [truncated]")
+              assert_eq!(.message, "[caddy] 7")
 
-  - name: "a private key's armor resumed before its end line goes back to the body's first line"
-    inputs:
-      - insert_at: "ai_scrub"
-        type: "vrl"
-        source: |
-          # The never-opened reading: the END line and each line of at least sixteen before it.
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "...continued: MIIEvQIBADANBgkqhkiG9w0BAQEFAASCfabricatedPrivateKey0001BKcwggSjAgEAAoIB\\nAQDFab1catedQ7ZkW9xDiffVq3Lm8Rt0\\nq3Lm8Rt\\n-----END EC PRIVATE KEY-----\\n tail"}
-    outputs:
-      - extract_from: "ai_scrub"
-        conditions:
-          - type: "vrl"
-            source: |
-              assert_eq!(.message, "[basecradle-router] ...continued: [REDACTED_PRIVATE_KEY] tail")
-
-  - name: "an openpgp private key's armor goes with its headers and its checksum"
-    inputs:
-      - insert_at: "ai_scrub"
-        type: "vrl"
-        source: |
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "-----BEGIN PGP PRIVATE KEY BLOCK-----\nVersion: GnuPG v2\nComment: fabricated\n\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCfabricatedPrivateKey0001BKcwggSjAgEAAoIB\n=AbCd\n-----END PGP PRIVATE KEY BLOCK-----"}
-    outputs:
-      - extract_from: "ai_scrub"
-        conditions:
-          - type: "vrl"
-            source: |
-              assert_eq!(.message, "[basecradle-router] [REDACTED_PRIVATE_KEY]")
+  # --- the two stream drops, and the command line ---
 
-  - name: "a public key's and a certificate's armor are never taken"
+  - name: "an event under sudo's identifier is dropped whole"
     inputs:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "-----BEGIN PUBLIC KEY-----\nAQDFab1catedQ7ZkW9xDiffVq3Lm8Rt0\n-----END PUBLIC KEY----- and -----BEGIN CERTIFICATE-----\nAQDFab1catedQ7ZkW9xDiffVq3Lm8Rt0\n-----END CERTIFICATE-----"}
-    outputs:
-      - extract_from: "ai_scrub"
-        conditions:
-          - type: "vrl"
-            source: |
-              assert_eq!(.message, "[basecradle-router] -----BEGIN PUBLIC KEY-----\nAQDFab1catedQ7ZkW9xDiffVq3Lm8Rt0\n-----END PUBLIC KEY----- and -----BEGIN CERTIFICATE-----\nAQDFab1catedQ7ZkW9xDiffVq3Lm8Rt0\n-----END CERTIFICATE-----")
+          . = {"SYSLOG_IDENTIFIER": "sudo", "message": "started"}
+    no_outputs_from: ["ai_scrub"]
 
-  - name: "a private key's armor read back never starts inside a json escape, so its line stays json"
+  - name: "an event under the sudo program is dropped whole"
     inputs:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          # The definition at harness 0.223.0 (#576): an escaped tab, an escaped e-acute and an escaped
-          # quote before the body are kept whole, never left as a lone backslash before the marker.
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "{\"a\":\"x\\tMIIEvQIBADANBgkqhkiG9w0BAQEFAASCfabricatedPrivateKey0001\\n-----END PRIVATE KEY-----\",\"b\":\"caf\\u00e9MIIEvQIBADANBgkqhkiG9w0BAQEFAASCfabricatedPrivateKey0002\\n-----END PRIVATE KEY-----\",\"c\":\"\\\"MIIEvQIBADANBgkqhkiG9w0BAQEFAASCfabricatedPrivateKey0003\\n-----END PRIVATE KEY-----\"}"}
-    outputs:
-      - extract_from: "ai_scrub"
-        conditions:
-          - type: "vrl"
-            source: |
-              assert_eq!(.message, "[basecradle-router] {\"a\":\"x\\t[REDACTED_PRIVATE_KEY]\",\"b\":\"caf\\u00e9[REDACTED_PRIVATE_KEY]\",\"c\":\"\\\"[REDACTED_PRIVATE_KEY]\"}")
+          . = {"SYSLOG_IDENTIFIER": "caddy", "_COMM": "sudo", "message": "started"}
+    no_outputs_from: ["ai_scrub"]
 
-  - name: "a private key a php sender wrote goes whole, its escaped slashes and tabs with it"
+  - name: "an event under vector's identifier is dropped whole"
     inputs:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          # PHP's json_encode writes every slash escaped, and a sender may join lines with tabs (#576):
-          # each escaped slash is one body character, each escaped tab a separator, so a key cut
-          # before its END line is read to its last line.
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "-----BEGIN PRIVATE KEY-----\\nMIIEvQIBADANBgkqhkiG9w0BAQEF\\/AASCfabricated\\/Key0001\\tAQDFab1catedQ7ZkW9x\\/DiffVq3Lm8Rt0\\n... [truncated]"}
-    outputs:
-      - extract_from: "ai_scrub"
-        conditions:
-          - type: "vrl"
-            source: |
-              assert_eq!(.message, "[basecradle-router] [REDACTED_PRIVATE_KEY]... [truncated]")
+          . = {"SYSLOG_IDENTIFIER": "vector", "message": "started"}
+    no_outputs_from: ["ai_scrub"]
 
-  - name: "an x-api-key or api-key value its label opened with a quote or an expansion goes whole"
+  - name: "an event under vector's unit is dropped whole"
     inputs:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          # basecradle-router#564: a quoted value goes to its close, which stays; a closed expansion
-          # goes whole; a quote that closes a logfmt value never opens one, so the next field stays.
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "x-api-key: \"fabricatedXKey0005 fabricatedXKey0006\" n=1 | api_key='fabricatedApiKey0007 fabricatedApiKey0008' n=2 | api_key=\u{24}{DEFAULT fabricatedApiKey0009} n=3 | msg=\"set api_key=\" next=4"}
-    outputs:
-      - extract_from: "ai_scrub"
-        conditions:
-          - type: "vrl"
-            source: |
-              assert_eq!(.message, "[basecradle-router] x-api-key: [REDACTED]\" n=1 | apiKey=[REDACTED]' n=2 | apiKey=[REDACTED] n=3 | msg=\"set api_key=\" next=4")
+          . = {"SYSLOG_IDENTIFIER": "caddy", "_SYSTEMD_UNIT": "vector.service", "message": "started"}
+    no_outputs_from: ["ai_scrub"]
 
-  - name: "a quoted api key closes at a json string's end or a call's, and an escaped one at its own depth"
+  - name: "the command line is deleted from every event"
     inputs:
       - insert_at: "ai_scrub"
         type: "vrl"
         source: |
-          # basecradle-router#564's review: a close stands at a word's end, which after a single quote
-          # includes a JSON string's end and a call's; an escaped quote closes only at the opener's
-          # own depth and before a word's end, so a deeper quote is the value's and a logfmt field
-          # nested in a JSON string keeps its next field.
-          . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "{\"m\":\"api_key='fabricatedApiKeyA1 fabricatedApiKeyA2'\"} | Client(api_key='fabricatedApiKeyB1 fabricatedApiKeyB2') | {\"m\":\"x-api-key: \\\"fabricatedXKeyC1 \\\\\\\"x\\\\\\\" fabricatedXKeyC2\\\"\"} | {\"m\":\"msg=\\\"set api_key=\\\" next=\\\"v\\\"\"}"}
+          . = {"SYSLOG_IDENTIFIER": "caddy", "_COMM": "caddy", "_CMDLINE": "caddy run --token Fab1catedArgument01", "message": "started"}
     outputs:
       - extract_from: "ai_scrub"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[basecradle-router] {\"m\":\"apiKey=[REDACTED]'\"} | Client(apiKey=[REDACTED]') | {\"m\":\"x-api-key: [REDACTED]\\\"\"} | {\"m\":\"msg=\\\"set api_key=\\\" next=\\\"v\\\"\"}")
+              assert!(!exists(."_CMDLINE"))
+              assert_eq!(.message, "[caddy] started")
+              assert_eq!(._COMM, "caddy")

@@ -34,10 +34,6 @@ NOC_HEAD_POSITION = (
     + "(?:basecradle_router(?:[.][a-z_]+)* )?(?:PROBE )?(?:[^ -~].[0-9;]*m)?"
 )
 
-#: The box's marker: what each host's `ai_scrub` writes where a credential-named assignment's value
-#: stood (basecradle-router#494). Those files are pinned (tests/test_vector_pins.py).
-BOX_REDACTED_VALUE = "'<a value the box redacted>'"
-
 #: Model-written text built to pass for the counted heads, every line a well-formed contract line
 #: with a cost, in every shape a record can begin with: bare, behind Vector's identifier, behind
 #: the router's timestamp and logger, behind a probe token, painted, and behind each record break
