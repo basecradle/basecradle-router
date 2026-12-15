@@ -1,6 +1,6 @@
-# Vector unit tests for `ai_scrub` on the approved format block (basecradle-router#588), run by
+# Vector unit tests for `ai_edge` on the approved format block (basecradle-router#588), run by
 # tests/test_vector_unit.py as `vector test <the shipped vector.yaml> <this file>`. Each event goes in
-# at `ai_scrub` as a journald line and is read back out of it, so the tests run the shipped VRL and
+# at `ai_edge` as a journald line and is read back out of it, so the tests run the shipped VRL and
 # assert the exact bytes the log store receives.
 #
 # The law is constitution.md → Security and Responsibility, "Secrets are stopped at two edges": the
@@ -20,12 +20,12 @@ tests:
 
   - name: "sk-ant- a key that is the whole message"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "caddy", "message": "sk-ant-Fab1cated_Key-Opens_"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -33,12 +33,12 @@ tests:
 
   - name: "sk-ant- a key after a name, inside quotes and twice on one line"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "caddy", "message": "SOME_NAME=sk-ant-Fab1cated_Key-Opens_ \"sk-ant-Fab1cated_Key-Opens_\" 'sk-ant-Fab1cated_Key-Opens_' sk-ant-Fab1cated_Key-Opens_ and sk-ant-Fab1cated_Key-Opens_"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -46,12 +46,12 @@ tests:
 
   - name: "sk-proj- a key that is the whole message"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "caddy", "message": "sk-proj-Fab1cated_Key-Opens_"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -59,12 +59,12 @@ tests:
 
   - name: "sk-proj- a key after a name, inside quotes and twice on one line"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "caddy", "message": "SOME_NAME=sk-proj-Fab1cated_Key-Opens_ \"sk-proj-Fab1cated_Key-Opens_\" 'sk-proj-Fab1cated_Key-Opens_' sk-proj-Fab1cated_Key-Opens_ and sk-proj-Fab1cated_Key-Opens_"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -72,12 +72,12 @@ tests:
 
   - name: "sk-or-v1- a key that is the whole message"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "caddy", "message": "sk-or-v1-Fab1catedKey0Opens9N"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -85,12 +85,12 @@ tests:
 
   - name: "sk-or-v1- a key after a name, inside quotes and twice on one line"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "caddy", "message": "SOME_NAME=sk-or-v1-Fab1catedKey0Opens9N \"sk-or-v1-Fab1catedKey0Opens9N\" 'sk-or-v1-Fab1catedKey0Opens9N' sk-or-v1-Fab1catedKey0Opens9N and sk-or-v1-Fab1catedKey0Opens9N"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -98,12 +98,12 @@ tests:
 
   - name: "xai- a key that is the whole message"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "caddy", "message": "xai-Fab1cated-Key_Opens-Nothing_At-All-Ever-"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -111,12 +111,12 @@ tests:
 
   - name: "xai- a key after a name, inside quotes and twice on one line"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "caddy", "message": "SOME_NAME=xai-Fab1cated-Key_Opens-Nothing_At-All-Ever- \"xai-Fab1cated-Key_Opens-Nothing_At-All-Ever-\" 'xai-Fab1cated-Key_Opens-Nothing_At-All-Ever-' xai-Fab1cated-Key_Opens-Nothing_At-All-Ever- and xai-Fab1cated-Key_Opens-Nothing_At-All-Ever-"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -124,12 +124,12 @@ tests:
 
   - name: "abl_ a key that is the whole message"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "caddy", "message": "abl_Fab1catedKey0Opens9N"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -137,12 +137,12 @@ tests:
 
   - name: "abl_ a key after a name, inside quotes and twice on one line"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "caddy", "message": "SOME_NAME=abl_Fab1catedKey0Opens9N \"abl_Fab1catedKey0Opens9N\" 'abl_Fab1catedKey0Opens9N' abl_Fab1catedKey0Opens9N and abl_Fab1catedKey0Opens9N"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -150,12 +150,12 @@ tests:
 
   - name: "pplx- a key that is the whole message"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "caddy", "message": "pplx-Fab1catedKey0Opens9N"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -163,12 +163,12 @@ tests:
 
   - name: "pplx- a key after a name, inside quotes and twice on one line"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "caddy", "message": "SOME_NAME=pplx-Fab1catedKey0Opens9N \"pplx-Fab1catedKey0Opens9N\" 'pplx-Fab1catedKey0Opens9N' pplx-Fab1catedKey0Opens9N and pplx-Fab1catedKey0Opens9N"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -176,12 +176,12 @@ tests:
 
   - name: "ste- a key that is the whole message"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "caddy", "message": "ste-Fab1catedKey0Opens9N"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -189,12 +189,12 @@ tests:
 
   - name: "ste- a key after a name, inside quotes and twice on one line"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "caddy", "message": "SOME_NAME=ste-Fab1catedKey0Opens9N \"ste-Fab1catedKey0Opens9N\" 'ste-Fab1catedKey0Opens9N' ste-Fab1catedKey0Opens9N and ste-Fab1catedKey0Opens9N"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -202,12 +202,12 @@ tests:
 
   - name: "BSA a key that is the whole message"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "caddy", "message": "BSAFab1catedKey0Opens9Nothi"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -215,12 +215,12 @@ tests:
 
   - name: "BSA a key after a name, inside quotes and twice on one line"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "caddy", "message": "SOME_NAME=BSAFab1catedKey0Opens9Nothi \"BSAFab1catedKey0Opens9Nothi\" 'BSAFab1catedKey0Opens9Nothi' BSAFab1catedKey0Opens9Nothi and BSAFab1catedKey0Opens9Nothi"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -228,12 +228,12 @@ tests:
 
   - name: "tk_ a key that is the whole message"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "caddy", "message": "tk_Fab1catedKey0Opens9Nothing7At"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -241,12 +241,12 @@ tests:
 
   - name: "tk_ a key after a name, inside quotes and twice on one line"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "caddy", "message": "SOME_NAME=tk_Fab1catedKey0Opens9Nothing7At \"tk_Fab1catedKey0Opens9Nothing7At\" 'tk_Fab1catedKey0Opens9Nothing7At' tk_Fab1catedKey0Opens9Nothing7At and tk_Fab1catedKey0Opens9Nothing7At"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -254,12 +254,12 @@ tests:
 
   - name: "bc_uat_ a key that is the whole message"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "caddy", "message": "bc_uat_Fab1catedKey0Opens9N"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -267,12 +267,12 @@ tests:
 
   - name: "bc_uat_ a key after a name, inside quotes and twice on one line"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "caddy", "message": "SOME_NAME=bc_uat_Fab1catedKey0Opens9N \"bc_uat_Fab1catedKey0Opens9N\" 'bc_uat_Fab1catedKey0Opens9N' bc_uat_Fab1catedKey0Opens9N and bc_uat_Fab1catedKey0Opens9N"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -280,12 +280,12 @@ tests:
 
   - name: "bc_isk_ a key that is the whole message"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "caddy", "message": "bc_isk_Fab1catedKey0Opens9N"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -293,12 +293,12 @@ tests:
 
   - name: "bc_isk_ a key after a name, inside quotes and twice on one line"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "caddy", "message": "SOME_NAME=bc_isk_Fab1catedKey0Opens9N \"bc_isk_Fab1catedKey0Opens9N\" 'bc_isk_Fab1catedKey0Opens9N' bc_isk_Fab1catedKey0Opens9N and bc_isk_Fab1catedKey0Opens9N"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -308,12 +308,12 @@ tests:
 
   - name: "sk-ant- a key after a letter, a colour code and a written-out escape"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "caddy", "message": "risk-ant-Fab1cated_Key-Opens_ \u{1b}[33msk-ant-Fab1cated_Key-Opens_\u{1b}[0m boot\\nsk-ant-Fab1cated_Key-Opens_\\nnext Bearer%20sk-ant-Fab1cated_Key-Opens_"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -321,12 +321,12 @@ tests:
 
   - name: "sk-proj- a key after a letter, a colour code and a written-out escape"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "caddy", "message": "task-proj-Fab1cated_Key-Opens_ \u{1b}[33msk-proj-Fab1cated_Key-Opens_\u{1b}[0m boot\\nsk-proj-Fab1cated_Key-Opens_\\nnext Bearer%20sk-proj-Fab1cated_Key-Opens_"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -334,12 +334,12 @@ tests:
 
   - name: "sk-or-v1- a key after a letter, a colour code and a written-out escape"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "caddy", "message": "disk-or-v1-Fab1catedKey0Opens9N \u{1b}[33msk-or-v1-Fab1catedKey0Opens9N\u{1b}[0m boot\\nsk-or-v1-Fab1catedKey0Opens9N\\nnext Bearer%20sk-or-v1-Fab1catedKey0Opens9N"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -347,12 +347,12 @@ tests:
 
   - name: "xai- a key after a letter, a colour code and a written-out escape"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "caddy", "message": "maxai-Fab1cated-Key_Opens-Nothing_At-All-Ever- \u{1b}[33mxai-Fab1cated-Key_Opens-Nothing_At-All-Ever-\u{1b}[0m boot\\nxai-Fab1cated-Key_Opens-Nothing_At-All-Ever-\\nnext Bearer%20xai-Fab1cated-Key_Opens-Nothing_At-All-Ever-"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -360,12 +360,12 @@ tests:
 
   - name: "pplx- a key after a letter, a colour code and a written-out escape"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "caddy", "message": "xpplx-Fab1catedKey0Opens9N \u{1b}[33mpplx-Fab1catedKey0Opens9N\u{1b}[0m boot\\npplx-Fab1catedKey0Opens9N\\nnext Bearer%20pplx-Fab1catedKey0Opens9N"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -373,12 +373,12 @@ tests:
 
   - name: "bc_uat_ a key after a letter, a colour code and a written-out escape"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "caddy", "message": "abc_uat_Fab1catedKey0Opens9N \u{1b}[33mbc_uat_Fab1catedKey0Opens9N\u{1b}[0m boot\\nbc_uat_Fab1catedKey0Opens9N\\nnext Bearer%20bc_uat_Fab1catedKey0Opens9N"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -386,12 +386,12 @@ tests:
 
   - name: "bc_isk_ a key after a letter, a colour code and a written-out escape"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "caddy", "message": "abc_isk_Fab1catedKey0Opens9N \u{1b}[33mbc_isk_Fab1catedKey0Opens9N\u{1b}[0m boot\\nbc_isk_Fab1catedKey0Opens9N\\nnext Bearer%20bc_isk_Fab1catedKey0Opens9N"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -399,12 +399,12 @@ tests:
 
   - name: "xai- a management key, its underscore included, goes whole"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "caddy", "message": "key=xai-Fab1c_Ab3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3d next=1"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -415,12 +415,12 @@ tests:
 
   - name: "sk-ant- a near miss ships exactly as it came"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "caddy", "message": "sk-antelope sk-ant-Fab1cated_Key-Opens"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -428,12 +428,12 @@ tests:
 
   - name: "sk-proj- a near miss ships exactly as it came"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "caddy", "message": "sk-projection sk-proj-Fab1cated_Key-Opens"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -441,12 +441,12 @@ tests:
 
   - name: "sk-or-v1- a near miss ships exactly as it came"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "caddy", "message": "sk-or-v10 sk-or-v1-Fab1catedKey0Opens9"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -454,12 +454,12 @@ tests:
 
   - name: "xai- a near miss ships exactly as it came"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "caddy", "message": "xai-compatible-endpoint-v2 xai-Fab1cated-Key_Opens-Nothing_At-All-Ever"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -467,12 +467,12 @@ tests:
 
   - name: "abl_ a near miss ships exactly as it came"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "caddy", "message": "abl_table abl_Fab1catedKey0Opens9 enabl_Fab1catedKey0Opens9N \u{1b}[33mabl_Fab1catedKey0Opens9N"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -480,12 +480,12 @@ tests:
 
   - name: "pplx- a near miss ships exactly as it came"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "caddy", "message": "pplx-online pplx-Fab1catedKey0Opens9"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -493,12 +493,12 @@ tests:
 
   - name: "ste- a near miss ships exactly as it came"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "caddy", "message": "ste-by-step ste-Fab1catedKey0Opens9 taste-Fab1catedKey0Opens9N \u{1b}[33mste-Fab1catedKey0Opens9N"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -506,12 +506,12 @@ tests:
 
   - name: "BSA a near miss ships exactly as it came"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "caddy", "message": "BSAFE BSAFab1catedKey0Opens9Noth xBSAFab1catedKey0Opens9Nothi \u{1b}[33mBSAFab1catedKey0Opens9Nothi"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -519,12 +519,12 @@ tests:
 
   - name: "tk_ a near miss ships exactly as it came"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "caddy", "message": "tk_identifier tk_Fab1catedKey0Opens9Nothing7A atk_Fab1catedKey0Opens9Nothing7At \u{1b}[33mtk_Fab1catedKey0Opens9Nothing7At"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -532,12 +532,12 @@ tests:
 
   - name: "bc_uat_ a near miss ships exactly as it came"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "caddy", "message": "bc_uat_token bc_uat_Fab1catedKey0Opens9"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -545,12 +545,12 @@ tests:
 
   - name: "bc_isk_ a near miss ships exactly as it came"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "caddy", "message": "bc_isk_secret bc_isk_Fab1catedKey0Opens9"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -560,12 +560,12 @@ tests:
 
   - name: "a name and a value with no listed format ships exactly as it came"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "caddy", "message": "STEEL_PASSWORD=Fab1catedValue01 API_KEY=\"Fab1cated Value 02\" next=1"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -573,12 +573,12 @@ tests:
 
   - name: "a bearer header ships exactly as it came"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "caddy", "message": "Authorization: Bearer eyJFab1cated.eyJFab1cated.Fab1catedSig"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -586,12 +586,12 @@ tests:
 
   - name: "an x-api-key header ships exactly as it came"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "caddy", "message": "{\"x-api-key\": \"K9Fab1catedHeaderValue\"}"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -599,12 +599,12 @@ tests:
 
   - name: "a github token ships exactly as it came"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "caddy", "message": "ghp_Fab1catedFab1catedFab1catedFab1cated00 ghs_Fab1catedFab1catedFab1catedFab1cated00"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -612,12 +612,12 @@ tests:
 
   - name: "a private key in its armor ships exactly as it came"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "caddy", "message": "-----BEGIN PRIVATE KEY-----\nFab1catedFab1catedFab1catedFab1cated\n-----END PRIVATE KEY-----"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -625,12 +625,12 @@ tests:
 
   - name: "a heartbeat url ships exactly as it came"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "caddy", "message": "curl https://uptime.example.com/api/v1/heartbeat/Fab1catedHeartbeat01"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -638,12 +638,12 @@ tests:
 
   - name: "a uuid ships exactly as it came"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "caddy", "message": "delivery=0192f3a4-5b6c-7d8e-9f01-00000000000a"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -651,12 +651,12 @@ tests:
 
   - name: "64 hex characters ships exactly as it came"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "caddy", "message": "sha256=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -664,12 +664,12 @@ tests:
 
   - name: "an empty message ships exactly as it came"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "caddy", "message": ""}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -677,12 +677,12 @@ tests:
 
   - name: "a message of 300000 characters ships exactly as it came"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           long = "a"; long = replace(long, "a", "aaaaaaaaaa"); long = replace(long, "a", "aaaaaaaaaa"); long = replace(long, "a", "aaaaaaaaaa"); long = replace(long, "a", "aaaaaaaaaa"); long = replace(long, "a", "aaaaaaaaaa"); . = {"SYSLOG_IDENTIFIER": "caddy", "message": long + long + long}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -694,12 +694,12 @@ tests:
 
   - name: "a message that is an object ships as its json text"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "caddy", "message": {"text": "a\nsk-ant-Fab1cated_Key-Opens_", "n": 1}}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -707,12 +707,12 @@ tests:
 
   - name: "a message that is a list ships as its json text"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "caddy", "message": ["started", 7]}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -720,12 +720,12 @@ tests:
 
   - name: "a message that is a number ships as its json text"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "caddy", "message": 7}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -735,44 +735,44 @@ tests:
 
   - name: "an event under sudo's identifier is dropped whole"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "sudo", "message": "started"}
-    no_outputs_from: ["ai_scrub"]
+    no_outputs_from: ["ai_edge"]
 
   - name: "an event under the sudo program is dropped whole"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "caddy", "_COMM": "sudo", "message": "started"}
-    no_outputs_from: ["ai_scrub"]
+    no_outputs_from: ["ai_edge"]
 
   - name: "an event under vector's identifier is dropped whole"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "vector", "message": "started"}
-    no_outputs_from: ["ai_scrub"]
+    no_outputs_from: ["ai_edge"]
 
   - name: "an event under vector's unit is dropped whole"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "caddy", "_SYSTEMD_UNIT": "vector.service", "message": "started"}
-    no_outputs_from: ["ai_scrub"]
+    no_outputs_from: ["ai_edge"]
 
   - name: "the command line is deleted from every event"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "caddy", "_COMM": "caddy", "_CMDLINE": "caddy run --token Fab1catedArgument01", "message": "started"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |

@@ -1,6 +1,6 @@
 r"""The shipped Vector config's VRL, run by `vector test` (#380, #398).
 
-`ai_scrub` is VRL, and its output is the exact line Better Stack receives, so no Python reading of
+`ai_edge` is VRL, and its output is the exact line Better Stack receives, so no Python reading of
 the YAML can prove it. This runs the real thing: `vector test` executes the transform over the
 fabricated events in every suite under `tests/vector/` and asserts the bytes. It runs every suite
 against every host's shipped `vector.yaml`, on the Vector release the boxes run (deploy/README →
@@ -9,7 +9,7 @@ box.
 
 The suites:
 
-* `ai_scrub.yaml` — the approved format block (#588): each rule's key is replaced by its marker
+* `ai_edge.yaml` — the approved format block (#588): each rule's key is replaced by its marker
   wherever it stands, every other line ships exactly as it came, and the whole-event drops and the
   `_CMDLINE` deletion hold.
 * `ai_writers.yaml` — the writer check (#484): a line under a fleet identifier is kept as it is
@@ -143,10 +143,10 @@ def test_ci_installs_the_release_the_boxes_run() -> None:
 
 
 def test_every_suite_is_run() -> None:
-    # The glob below is the whole list: a suite named here and missing from disk, or the scrub's
+    # The glob below is the whole list: a suite named here and missing from disk, or edge one's
     # suite renamed out of the glob, would otherwise leave the redaction untested and green.
     assert {suite.name for suite in SUITES} >= {
-        "ai_scrub.yaml",
+        "ai_edge.yaml",
         "ai_writers.yaml",
     }
 
@@ -252,7 +252,7 @@ def test_the_shipped_transforms_pass_every_suite(host: str, suite: Path, tmp_pat
 
 
 @pytest.mark.parametrize("host", HOSTS)
-def test_the_shipped_scrub_compiles_without_a_warning(host: str, tmp_path: Path) -> None:
+def test_the_shipped_edge_compiles_without_a_warning(host: str, tmp_path: Path) -> None:
     # A VRL compilation warning fails no check (`vector validate` and `vector test` print none),
     # yet a running Vector logs it on every start, into the box's own journal: noise an operator
     # learns to skim past (basecradle#414). The first deploy of #494 did exactly that with a dead
@@ -273,7 +273,7 @@ def test_the_shipped_scrub_compiles_without_a_warning(host: str, tmp_path: Path)
         + '\nsources:\n  stdin_in:\n    type: "stdin"\n    decoding:\n      codec: "json"\n'
         + "transforms:"
         + transforms.replace(journald_input, 'inputs:\n      - "stdin_in"')
-        + '\nsinks:\n  out:\n    type: "blackhole"\n    inputs: ["ai_scrub"]\n'
+        + '\nsinks:\n  out:\n    type: "blackhole"\n    inputs: ["ai_edge"]\n'
         + "    print_interval_secs: 0\n"
     )
     record = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "message": "started"}

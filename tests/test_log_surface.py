@@ -1,7 +1,7 @@
 """The deploy-side half of the log surface, pinned against the shipped bytes (#170).
 
 Naming the program, exporting the delivery id across the privilege drop, and the
-Vector presentation/scrub are all *config*, not Python — none of it is reachable from
+Vector presentation/redaction are all *config*, not Python — none of it is reachable from
 a unit test of the daemon, and all of it is silently droppable by a refactor. The
 router-AI never deploys, so a regression here would only be caught on the box, by the
 NOC, after the fact. These tests are the offline gate instead: they assert the exact
@@ -19,7 +19,7 @@ _DEPLOY = Path(__file__).resolve().parents[1] / "deploy"
 UNIT = _DEPLOY / "systemd" / "basecradle-router.service"
 WAKE_RUNNER = _DEPLOY / "bin" / "wake-runner"
 # The reference host's copy. Every other host's copy differs from it only by its sink
-# (pinned in test_per_host_deploy.py), so the scrub proven here is the scrub on every box.
+# (pinned in test_per_host_deploy.py), so what is proven here of edge one holds on every box.
 VECTOR = _DEPLOY / "hosts" / "ai.basecradle.com" / "vector.yaml"
 
 
@@ -89,7 +89,7 @@ def test_the_delivery_id_is_passed_as_an_inert_positional_never_interpolated() -
     ) in WAKE_RUNNER.read_text()
 
 
-# --- 3. Vector presentation + scrub ----------------------------------------
+# --- 3. Vector presentation + edge one -------------------------------------
 
 
 def _component(component_id: str) -> str:
@@ -111,9 +111,9 @@ def _component(component_id: str) -> str:
     return body[: end.start()] if end else body
 
 
-def _scrub_source() -> str:
-    """The body of the `ai_scrub` remap — the transform every shipped log passes."""
-    return _component("ai_scrub")
+def _edge_source() -> str:
+    """The body of the `ai_edge` remap — the transform every shipped log passes."""
+    return _component("ai_edge")
 
 
 def _statement_indent(source: str, statement: str) -> int:
@@ -123,7 +123,7 @@ def _statement_indent(source: str, statement: str) -> int:
     hard-coding the block's own indentation (which is a YAML detail, not a security one).
     """
     match = re.search(rf"^(?P<indent> *){re.escape(statement)}", source, re.MULTILINE)
-    assert match, f"ai_scrub has no statement {statement!r}"
+    assert match, f"ai_edge has no statement {statement!r}"
     return len(match.group("indent"))
 
 
@@ -132,7 +132,7 @@ def test_every_shipped_line_is_prefixed_with_the_emitting_programs_identifier() 
     # `[basecradle-wake-nova] …`, so a human can see which program on the box emitted it.
     # Done in Vector, once, so it covers EVERY program (sshd, Caddy, a wake) — never
     # hand-prefixed into the daemon's own log strings, which would cover only the daemon.
-    source = _scrub_source()
+    source = _edge_source()
     assert '.message = "[" + ident + "] " + marker + msg' in source
     assert "ident = string!(.SYSLOG_IDENTIFIER)" in source
     # A line with no identifier (a kernel message) must still get a prefix, never `[] `.
@@ -142,13 +142,13 @@ def test_every_shipped_line_is_prefixed_with_the_emitting_programs_identifier() 
 def test_the_prefix_is_applied_after_redaction_not_before() -> None:
     # The prefix is not secret-bearing; redaction must run on the raw message and the
     # prefix must never be scanned or mangled by a later pattern.
-    source = _scrub_source()
+    source = _edge_source()
     assert source.index("[REDACTED_API_KEY]") < source.index(
         '.message = "[" + ident + "] " + marker + msg'
     )
 
 
-# What the scrub does to a line is proven by running it: `tests/vector/ai_scrub.yaml`, through
+# What edge one does to a line is proven by running it: `tests/vector/ai_edge.yaml`, through
 # `vector test` (tests/test_vector_unit.py). Which rules it holds is pinned by their bytes
 # (tests/test_vector_pins.py).
 
@@ -164,10 +164,10 @@ def test_the_process_command_line_is_never_shipped() -> None:
     # to `runuser -u <agent> -- env -i KEY=VALUE …` on argv (basecradle-noc#443).
     #
     # The router's own launch paths are clean — wake-runner passes NO environment across the
-    # sudo boundary — but this box's scrub guards every program on it, not only ours.
-    source = _scrub_source()
+    # sudo boundary — but this box's edge one guards every program on it, not only ours.
+    source = _edge_source()
     assert 'del(."_CMDLINE")' in source, (
-        "ai_scrub must delete the `_CMDLINE` journald field before the logs sink — "
+        "ai_edge must delete the `_CMDLINE` journald field before the logs sink — "
         "any secret on any program's argv ships in it, unredacted (basecradle-noc#443)"
     )
 
@@ -183,7 +183,7 @@ def test_the_command_line_drop_is_unconditional_not_an_identifier_allow_list() -
     # Read structurally, off indentation: a VRL statement nested in a conditional is indented
     # deeper than the block's own statements. Compare against the `sudo` drop, which is known
     # to sit at the top level, so this keeps holding if the whole block is ever reindented.
-    source = _scrub_source()
+    source = _edge_source()
     top_level = _statement_indent(source, 'if .SYSLOG_IDENTIFIER == "sudo"')
     assert _statement_indent(source, 'del(."_CMDLINE")') == top_level, (
         "the `_CMDLINE` deletion must not sit inside a conditional — it applies to every "
@@ -286,34 +286,34 @@ def test_the_health_counters_are_pulled_out_of_band_not_shipped() -> None:
         )
 
 
-def test_the_health_counters_never_enter_the_log_scrub() -> None:
-    # `ai_scrub` is log-shaped: it rewrites `.timestamp` -> `.dt` and reads log-only fields.
+def test_the_health_counters_never_enter_edge_one() -> None:
+    # `ai_edge` is log-shaped: it rewrites `.timestamp` -> `.dt` and reads log-only fields.
     # These are METRIC events; routing them through it would corrupt them. Same reasoning
-    # already applies to `ai_host_metrics`, which is likewise kept out of the scrub.
-    assert "ai_internal_metrics" not in _scrub_source(), (
-        "`ai_internal_metrics` is metric events — the log scrub would corrupt them"
+    # already applies to `ai_host_metrics`, which is likewise kept out of edge one.
+    assert "ai_internal_metrics" not in _edge_source(), (
+        "`ai_internal_metrics` is metric events — edge one would corrupt them"
     )
 
 
 # --- 4. the fleet colours survive the shipping path (#228) ------------------
 
 
-def test_the_scrub_never_strips_the_ansi_colour_the_journal_lines_carry() -> None:
+def test_edge_one_never_strips_the_ansi_colour_the_journal_lines_carry() -> None:
     # The router paints its verdict tokens (@origin's fleet palette, 2026-08-17) and
     # Better Stack Live Tail renders them — but only because every hop between the two
-    # passes the escape bytes through. `ai_scrub` is the one hop this repo owns, and VRL
+    # passes the escape bytes through. `ai_edge` is the one hop this repo owns, and VRL
     # ships a `strip_ansi_escape_codes` function that a future sanitising edit could
     # reach for in good faith. That edit would delete a decided fleet convention with
     # nothing failing: the daemon's own unit tests cannot see this file, and the loss
     # would surface only as colourless lines nobody happens to look at. Redaction is
     # unaffected — every rule here rewrites secret-SHAPED text, and an escape is not one.
-    assert "strip_ansi_escape_codes" not in _scrub_source(), (
-        "ai_scrub must pass ANSI through untouched — the palette is presentation the "
+    assert "strip_ansi_escape_codes" not in _edge_source(), (
+        "ai_edge must pass ANSI through untouched — the palette is presentation the "
         "journal carries end to end (basecradle-router#228)"
     )
 
 
-# --- 6. the only path to the logs sink is the scrub ----------------------
+# --- 6. the only path to the logs sink is edge one -----------------------
 
 
 def _inputs(component_id: str) -> list[str]:
@@ -331,9 +331,9 @@ def _inputs(component_id: str) -> list[str]:
     return re.findall(r"""^ *- ["']([^"']+)["'] *$""", block.group(1), re.MULTILINE)
 
 
-def test_the_logs_sink_reads_only_the_scrub_and_the_scrub_only_the_journal() -> None:
-    # A raw source wired to the logs sink, or a second input into the scrub that skips nothing,
+def test_the_logs_sink_reads_only_edge_one_and_edge_one_only_the_journal() -> None:
+    # A raw source wired to the logs sink, or a second input into edge one that skips nothing,
     # ships `sudo` argv and tokens to Better Stack (basecradle#338). These two lists are the
     # whole log path; the sources themselves are pinned in tests/test_per_host_deploy.py.
-    assert _inputs("better_stack_logs") == ["ai_scrub"]
-    assert _inputs("ai_scrub") == ["ai_journald"]
+    assert _inputs("better_stack_logs") == ["ai_edge"]
+    assert _inputs("ai_edge") == ["ai_journald"]

@@ -8,7 +8,7 @@ thing that can keep the copies honest is this file. It holds four things:
 
 * every host carries exactly the three files, and no host is missing from the tables below;
 * each host's files are the reference host's with only that host's own values swapped
-  in, so a scrub rule, a proxy directive or a timer setting can never land on one box and
+  in, so a redaction rule, a proxy directive or a timer setting can never land on one box and
   not another;
 * hosts on different root domains never share a Better Stack source (@origin,
   2026-09-21: a User on one source never writes to another);
@@ -66,18 +66,18 @@ OUR_ROOT_DOMAIN = "basecradle.com"
 
 #: Each owner destination, keyed by host: the exact bytes its vector.yaml carries beyond the
 #: reference's, set in just before the health exporter. ubuntu-1's owner pays for the box, and by
-#: founder order (2026-11-11) its scrubbed logs and host metrics also ship to the owner's own Axiom
+#: founder order (2026-11-11) its redacted logs and host metrics also ship to the owner's own Axiom
 #: account (#442), every line measured on Vector 0.61.0 by the capital (or, for ``dt``, here):
 #:
 #: * ``when_full: "drop_newest"`` is the whole safety: with the default (``block``) a hanging Axiom
 #:   froze the Better Stack sink, and with ``drop_newest`` Better Stack ran at full rate through a
 #:   hang and a refused token. The disk buffer lets a short outage lose nothing.
-#: * logs take ``ai_scrub``, never a raw source: the scrub is the boundary for anything leaving the
-#:   box, and this is a second store we cannot purge.
+#: * logs take ``ai_edge``, never a raw source: edge one is the boundary for anything leaving
+#:   the box, and this is a second store we cannot purge.
 #: * the ``url`` names the event's own time field, so Axiom dates an event by when it happened and a
 #:   batch replayed after an outage is dated correctly; a url with a path is used as-is, query
-#:   included. That field is ``dt`` for a log, because ``ai_scrub`` ends ``.dt = del(.timestamp)``
-#:   (Better Stack's field), and ``timestamp`` for a metric: measured on 0.61.0, a scrubbed log
+#:   included. That field is ``dt`` for a log, because ``ai_edge`` ends ``.dt = del(.timestamp)``
+#:   (Better Stack's field), and ``timestamp`` for a metric: measured on 0.61.0, a redacted log
 #:   reaches the sink with ``dt`` and no ``timestamp``, so naming ``timestamp`` dated every log line
 #:   by its arrival.
 #: * ``request.timeout_secs: 15`` keeps a hanging destination from holding Vector's graceful
@@ -86,16 +86,16 @@ OUR_ROOT_DOMAIN = "basecradle.com"
 OWNER_DESTINATIONS = {
     "ubuntu-1.landfill.click": """\
   # THE OWNER'S OWN COPY (basecradle-router#442), ON THIS HOST ALONE. By founder order (2026-11-11)
-  # the scrubbed logs and host metrics this host ships to Better Stack also go to its owner's own
+  # the redacted logs and host metrics this host ships to Better Stack also go to its owner's own
   # Axiom account, which receives the owner's box and nothing else: tests/test_per_host_deploy.py
   # declares these two sinks for this host and refuses them on any other. Axiom is a best-effort
   # copy, and `when_full: "drop_newest"` is the whole safety of it: with the default (block) a
-  # hanging Axiom froze the Better Stack sink. Logs take `ai_scrub`, never a raw source, and are
-  # dated by `dt`, the field the scrub moves an event's time to; metrics keep `timestamp`. These two
+  # hanging Axiom froze the Better Stack sink. Logs take `ai_edge`, never a raw source, and are
+  # dated by `dt`, the field edge one moves an event's time to; metrics keep `timestamp`. These two
   # token values and Better Stack's two are this file's only dollar signs.
   axiom_logs:
     type: "axiom"
-    inputs: ["ai_scrub"]
+    inputs: ["ai_edge"]
     token: "${AXIOM_INGEST_TOKEN}"
     dataset: "fleet-servers-logs"
     url: "https://us-east-1.aws.edge.axiom.co/v1/ingest/fleet-servers-logs?timestamp-field=dt"
@@ -130,9 +130,9 @@ OWNER_ANCHOR = "  # Vector's health counters, exposed"
 REFERENCE_SINKS = ["better_stack_logs", "better_stack_metrics", "ai_vector_health_exporter"]
 
 #: The inputs a sink leaving the box may take, each to the field that holds its event's own time:
-#: the scrubbed logs, whose time the scrub moves to ``dt``, or the host's gauges, which carry no
-#: message to scrub and keep ``timestamp``. Every other source is raw.
-SHIPPABLE_INPUTS = {"ai_scrub": "dt", "ai_host_metrics": "timestamp"}
+#: the redacted logs, whose time edge one moves to ``dt``, or the host's gauges, which carry no
+#: message to redact and keep ``timestamp``. Every other source is raw.
+SHIPPABLE_INPUTS = {"ai_edge": "dt", "ai_host_metrics": "timestamp"}
 
 #: Every source a host's Vector config may carry, to its type: each reads what the box itself
 #: attests, journald (whose records the kernel stamps with the sender's ``_UID``) and the box's own
@@ -145,8 +145,8 @@ HOST_SOURCES = {
     "ai_internal_metrics": "internal_metrics",
 }
 
-#: The scrub's last statement, which is why a scrubbed log's time is ``dt``.
-SCRUB_TIME_MOVE = "      .dt = del(.timestamp)\n"
+#: Edge one's last statement, which is why a redacted log's time is ``dt``.
+EDGE_TIME_MOVE = "      .dt = del(.timestamp)\n"
 
 #: A sink's ``url``, as an owner destination declares it.
 OWNER_URL = re.compile(
@@ -235,7 +235,7 @@ def test_an_owner_destination_never_holds_better_stack_back_nor_ships_raw(host: 
         # never blocks the shared pipeline Better Stack is fed from.
         assert '      when_full: "drop_newest"\n' in body, f"{component_id} may block"
         assert "when_full" not in body.replace('      when_full: "drop_newest"\n', "", 1)
-        # Logs only after the scrub: never a raw source.
+        # Logs only after edge one: never a raw source.
         inputs = re.findall(r'^    inputs: \["(\w+)"\]$', body, re.MULTILINE)
         assert body.count("inputs:") == 1 and len(inputs) == 1, f"{component_id}: {body!r}"
         assert inputs[0] in SHIPPABLE_INPUTS, f"{component_id} ships the raw {inputs[0]!r}"
@@ -271,9 +271,9 @@ def test_every_source_on_a_host_reads_the_box_itself(host: str) -> None:
 
 
 @pytest.mark.parametrize("host", sorted(INGEST_HOSTS))
-def test_a_scrubbed_logs_time_is_dt(host: str) -> None:
-    # SHIPPABLE_INPUTS dates a scrubbed log by `dt` because the scrub moves the time there.
-    assert _read(host, "vector.yaml").count(SCRUB_TIME_MOVE) == 1
+def test_a_redacted_logs_time_is_dt(host: str) -> None:
+    # SHIPPABLE_INPUTS dates a redacted log by `dt` because edge one moves the time there.
+    assert _read(host, "vector.yaml").count(EDGE_TIME_MOVE) == 1
 
 
 @pytest.mark.parametrize("host", sorted(INGEST_HOSTS))

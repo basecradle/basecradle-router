@@ -7,7 +7,7 @@ which both the daemon's unit and Vector's (through a drop-in) pull in and start 
 
 WHY. journald's `SYSLOG_IDENTIFIER` is chosen by the caller: any local account can run
 `systemd-cat --identifier=basecradle-wake-<agent>`, and the line is stored and shipped under that
-agent's name (basecradle/basecradle#868). What the kernel vouches for is `_UID`. So `ai_scrub`, in
+agent's name (basecradle/basecradle#868). What the kernel vouches for is `_UID`. So `ai_edge`, in
 each host's `vector.yaml`, keeps a line under a fleet identifier as it is only when its `_UID` is
 one this map lists for that identifier, and marks every other one `UNVERIFIED uid=<n>` under a
 renamed identifier, which no column counts. Only the box knows its accounts' UIDs, so the map is
@@ -84,7 +84,7 @@ ROUTER_ACCOUNT = "router"
 VECTOR_GROUP = "vector"
 VECTOR_SERVICE = "vector.service"
 
-#: The identifiers this map vouches for. `ai_scrub` vets exactly these (a wake identifier by its
+#: The identifiers this map vouches for. `ai_edge` vets exactly these (a wake identifier by its
 #: prefix), and tests/test_fleet_writers.py pins the two lists to each other.
 WAKE_PREFIX = "basecradle-wake-"
 LOG_GRAMMAR = "basecradle-log-grammar"
