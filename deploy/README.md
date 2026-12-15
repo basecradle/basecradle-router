@@ -190,10 +190,11 @@ own log — the router's `capture_output` sees EOF once the wake's fds point at 
 `WakeError` degrades to `(no output)`; the reason (`claude` stderr, an auth failure, etc.) is under this
 identifier at the same timestamp. **(2)** These entries ride the normal journald→telemetry path and are
 covered by `vector.yaml`'s `ai_scrub` redaction like every other log (Part 5) — they are **not** dropped
-(that rule targets the `sudo` identifier, not this one), and the harness never prints secrets, so no
-extra scrubbing layer is added. The wake does gain one dependency: `systemd-cat` aborts (and the wake
-fails, retryably) if it cannot open the journal stream — negligible on a healthy box, where the journal
-socket survives a journald restart.
+(that rule targets the `sudo` identifier, not this one), and no extra scrubbing layer is added, because
+the law stops a secret where logs leave the server (Part 5) and nowhere inside a process (`CLAUDE.md`:
+"Secrets are stopped at two edges and nowhere inside"). The wake does gain one dependency: `systemd-cat`
+aborts (and the wake fails, retryably) if it cannot open the journal stream — negligible on a healthy
+box, where the journal socket survives a journald restart.
 
 #### A Builder's Stream
 
