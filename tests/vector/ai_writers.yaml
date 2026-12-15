@@ -1,4 +1,4 @@
-# Vector unit tests for `ai_scrub`'s writer check (basecradle-router#484, basecradle/basecradle#868),
+# Vector unit tests for `ai_edge`'s writer check (basecradle-router#484, basecradle/basecradle#868),
 # run by tests/test_vector_unit.py as `vector test <the shipped vector.yaml> <this file>`, with the
 # `fleet_writers` table read from the map that test writes. That map is built by the real
 # deploy/bin/fleet-writers from a fabricated registry and account database, so the writer and the
@@ -18,12 +18,12 @@ tests:
 
   - name: "a harness agent writing under its own wake identifier is kept as it is"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "basecradle-wake-nova", "_UID": "1001", "_COMM": "basecradle-harn", "_SYSTEMD_UNIT": "basecradle-router.service", "message": "INFO llm provider=anthropic purpose=main model=claude-opus-5-5 duration=1.20s tokens_in=10 tokens_out=5 cost=0.000100 outcome=ok"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -32,12 +32,12 @@ tests:
 
   - name: "root on an agent's wake stream is kept as it is"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "basecradle-wake-nova", "_UID": "0", "_COMM": "runuser", "message": "runuser: Session terminated, killing shell..."}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -46,12 +46,12 @@ tests:
 
   - name: "a builder's translator writing under its own wake identifier is kept as it is"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "basecradle-wake-basecradle-nova-ai", "_UID": "1002", "_COMM": "python3", "message": "INFO wake start delivery=0192f3a4-5b6c-7d8e-9f01-00000000000a"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -60,12 +60,12 @@ tests:
 
   - name: "the grammar probe written as one registered agent is kept as it is"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "basecradle-log-grammar", "_UID": "1001", "_SYSTEMD_UNIT": "session-42.scope", "message": "INFO llm provider=probe source=probe"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -74,12 +74,12 @@ tests:
 
   - name: "the grammar probe written as another registered agent is kept as it is"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "basecradle-log-grammar", "_UID": "1002", "_SYSTEMD_UNIT": "session-43.scope", "message": "INFO llm provider=probe source=probe"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -87,12 +87,12 @@ tests:
 
   - name: "the daemon writing under its own identifier is kept as it is"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "_COMM": "uvicorn", "_SYSTEMD_UNIT": "basecradle-router.service", "message": "INFO basecradle_router.pipeline stage=wake outcome=ok agent=nova exit=0"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -101,12 +101,12 @@ tests:
 
   - name: "the router's account writing its probe line from a session is kept as it is"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "999", "_COMM": "cat", "_SYSTEMD_UNIT": "session-44.scope", "message": "PROBE ERROR event=breaker_tripped agent=nova source=probe"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -114,12 +114,12 @@ tests:
 
   - name: "the recovery check written as the router's account is kept as it is"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "verify-recovery.sh", "_UID": "999", "_SYSTEMD_UNIT": "basecradle-router-recovery.service", "message": "RECOVERY OK"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -128,12 +128,12 @@ tests:
 
   - name: "the operator's stop written as root is kept as it is"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "basecradle-router-stop-wake", "_UID": "0", "_COMM": "stop-wake", "_SYSTEMD_UNIT": "session-46.scope", "message": "event=wake_stop_requested delivery=0192f3a4-5b6c-7d8e-9f01-00000000000b agent=nova by=john signal=TERM pids=3"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -142,12 +142,12 @@ tests:
 
   - name: "the NOC's deploy runner written as root is kept as it is"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "fleet-deploy-runner", "_UID": "0", "_COMM": "bash", "_SYSTEMD_UNIT": "basecradle-scratch-cleanup@nova.service", "message": "event=scratch_sweep agent=nova removed=0"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -156,12 +156,12 @@ tests:
 
   - name: "a line under an identifier no column trusts is kept as it is, whoever wrote it"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "sshd", "_UID": "0", "message": "Accepted publickey for john from 192.0.2.10 port 50000 ssh2"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -172,12 +172,12 @@ tests:
 
   - name: "a login session writing under an agent's wake identifier is marked"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "basecradle-wake-nova", "_UID": "1000", "_COMM": "cat", "_SYSTEMD_UNIT": "session-45.scope", "message": "INFO llm provider=anthropic purpose=main model=claude-opus-5-5 duration=0.01s tokens_in=1 tokens_out=1 cost=0.000001 outcome=ok"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -186,12 +186,12 @@ tests:
 
   - name: "one agent writing under another agent's wake identifier is marked"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "basecradle-wake-nova", "_UID": "1002", "_COMM": "systemd-cat", "_SYSTEMD_UNIT": "basecradle-router.service", "message": "INFO llm provider=anthropic purpose=main model=claude-opus-5-5 duration=0.01s tokens_in=1 tokens_out=1 cost=0.000001 outcome=ok"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -200,12 +200,12 @@ tests:
 
   - name: "the router's account writing under an agent's wake identifier is marked"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "basecradle-wake-nova", "_UID": "999", "message": "INFO wake end outcome=ok"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -213,12 +213,12 @@ tests:
 
   - name: "a wake identifier naming no registered agent is marked, even written by its namesake"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "basecradle-wake-john", "_UID": "1000", "message": "INFO llm provider=anthropic cost=0.000001 outcome=ok"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -227,12 +227,12 @@ tests:
 
   - name: "a line under a fleet identifier with no _UID is marked"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "basecradle-wake-nova", "message": "INFO llm provider=anthropic cost=0.000001 outcome=ok"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -241,12 +241,12 @@ tests:
 
   - name: "a login session writing under the daemon's identifier is marked"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "1000", "message": "ERROR basecradle_router.pipeline stage=wake outcome=failed agent=nova"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -255,12 +255,12 @@ tests:
 
   - name: "an agent writing under the daemon's identifier is marked"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "1001", "message": "INFO basecradle_router.pipeline stage=wake outcome=ok agent=nova"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -268,12 +268,12 @@ tests:
 
   - name: "root writing under the daemon's identifier is marked"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "basecradle-router", "_UID": "0", "message": "INFO basecradle_router.pipeline stage=wake outcome=ok agent=nova"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -281,12 +281,12 @@ tests:
 
   - name: "a login session writing under the grammar probe's identifier is marked"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "basecradle-log-grammar", "_UID": "1000", "message": "INFO llm provider=anthropic cost=0.000001 outcome=ok"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -294,12 +294,12 @@ tests:
 
   - name: "root writing under the grammar probe's identifier is marked"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "basecradle-log-grammar", "_UID": "0", "message": "INFO llm provider=probe source=probe"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -307,12 +307,12 @@ tests:
 
   - name: "an agent writing under the recovery check's identifier is marked"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "verify-recovery.sh", "_UID": "1001", "message": "RECOVERY FAILED: basecradle-router.service inactive"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -321,12 +321,12 @@ tests:
 
   - name: "a marked line is still redacted"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "basecradle-wake-nova", "_UID": "1000", "message": "ERROR leaked bc_uat_Fab1catedKey0Opens9Not"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -336,12 +336,12 @@ tests:
 
   - name: "an identifier sent twice ships as one string that names no fleet program"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": ["basecradle-wake-nova", "basecradle-wake-nova"], "_UID": "1000", "_COMM": "python3", "message": "INFO llm provider=anthropic cost=0.000001 outcome=ok"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -350,12 +350,12 @@ tests:
 
   - name: "the wake prefix with no agent after it is marked"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "basecradle-wake-", "_UID": "0", "message": "INFO wake end outcome=ok"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -363,12 +363,12 @@ tests:
 
   - name: "a login session writing under the deploy runner's identifier is marked"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "fleet-deploy-runner", "_UID": "1000", "_COMM": "logger", "_SYSTEMD_UNIT": "session-47.scope", "message": "event=scratch_sweep agent=nova removed=0"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -377,12 +377,12 @@ tests:
 
   - name: "an agent writing under the operator's stop identifier is marked"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "basecradle-router-stop-wake", "_UID": "1001", "_COMM": "systemd-cat", "message": "event=wake_stop_requested delivery=0192f3a4-5b6c-7d8e-9f01-00000000000b agent=nova by=john signal=TERM pids=3"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
@@ -391,12 +391,12 @@ tests:
 
   - name: "the router's account writing under the deploy runner's identifier is marked"
     inputs:
-      - insert_at: "ai_scrub"
+      - insert_at: "ai_edge"
         type: "vrl"
         source: |
           . = {"SYSLOG_IDENTIFIER": "fleet-deploy-runner", "_UID": "999", "_SYSTEMD_UNIT": "basecradle-router.service", "message": "event=scratch_sweep agent=nova removed=0"}
     outputs:
-      - extract_from: "ai_scrub"
+      - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |

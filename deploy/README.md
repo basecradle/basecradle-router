@@ -189,8 +189,8 @@ Two properties worth knowing. **(1)** A failed wake's error detail now lives her
 own log — the router's `capture_output` sees EOF once the wake's fds point at journald, so its
 `WakeError` degrades to `(no output)`; the reason (`claude` stderr, an auth failure, etc.) is under this
 identifier at the same timestamp. **(2)** These entries ride the normal journald→telemetry path and are
-covered by `vector.yaml`'s `ai_scrub` redaction like every other log (Part 5) — they are **not** dropped
-(that rule targets the `sudo` identifier, not this one), and no extra scrubbing layer is added, because
+covered by `vector.yaml`'s `ai_edge` redaction like every other log (Part 5) — they are **not** dropped
+(that rule targets the `sudo` identifier, not this one), and no extra redaction layer is added, because
 the law stops a secret where logs leave the server (Part 5) and nowhere inside a process (`CLAUDE.md`:
 "Secrets are stopped at two edges and nowhere inside"). The wake does gain one dependency: `systemd-cat`
 aborts (and the wake fails, retryably) if it cannot open the journal stream — negligible on a healthy
@@ -417,7 +417,7 @@ Two rules govern them, and both are pinned by tests:
   journal line carries the data *and* its colour, and the two can never disagree about a value.
 
 **The render path is verified, not assumed** (capital probe, 2026-08-17 — the `[basecradle-color-probe]`
-line in the Better Stack `AI` source): Live Tail renders all four colours, this box's Vector `ai_scrub`
+line in the Better Stack `AI` source): Live Tail renders all four colours, this box's Vector `ai_edge`
 transform passes the escapes through untouched (it never parses the message), and a search matched the
 coloured line in both the UI and ClickHouse.
 
@@ -834,7 +834,7 @@ states `shared_fallback=false` so the retirement is visible rather than assumed.
 follows the same rule: it runs the basecradle cases whenever the fallback is retired, shared value or
 not, and treats the route as unwired only when the value is absent while the fallback is armed.
 
-Both prefixes are scrubbed from the box's telemetry (each host's `vector.yaml` redacts `bc_isk_…`
+Both prefixes are redacted from the box's telemetry (each host's `vector.yaml` redacts `bc_isk_…`
 Integration Signing Keys alongside `bc_uat_…` user tokens), so a value of either format in a log line
 does not reach Better Stack.
 
@@ -1767,7 +1767,7 @@ each host carries its own copy of all three under **`deploy/hosts/<fqdn>/`**:
 - **`deploy/hosts/<fqdn>/Caddyfile`** — the daemon-fronting Caddyfile, its site name the host's FQDN.
   The NOC installs it only on a box whose daemon is deployed; until then that box's bootstrap `/up`
   responder stays. There is deliberately no "no daemon" Caddyfile here.
-- **`deploy/hosts/<fqdn>/vector.yaml`** — the scrubbed telemetry config (Part 5), its two sinks pointed at
+- **`deploy/hosts/<fqdn>/vector.yaml`** — the redacting telemetry config (Part 5), its two sinks pointed at
   its root domain's Better Stack source (and on `ubuntu-1` alone, its owner's own destination beside
   them; see "An Owner's Own Destination" below). A User on one source never writes to another (@origin,
   2026-09-21), so a box's telemetry never lands in another root domain's source; boxes on one root
@@ -1790,7 +1790,7 @@ rendering step and **no fallback**: a host with no directory has no config, neve
 
 **What keeps the copies honest:** `tests/test_per_host_deploy.py`. Each host's files must equal the
 reference host's (`ai.basecradle.com`) with only that host's own values swapped in (the site name; the
-ingest host; the reboot window; plus a declared owner destination, below), so a scrub rule, a proxy
+ingest host; the reboot window; plus a declared owner destination, below), so a redaction rule, a proxy
 directive or a timer setting can never land on one box and miss another. Each host's window is pinned to its registry slot, and no two hosts may share one.
 Hosts on different root domains can never share a source, and a host directory missing from the test's table
 fails the suite. `tests/test_caddyfile.py` checks the retry contract in every host's Caddyfile.
@@ -1808,7 +1808,7 @@ fails the suite. `tests/test_caddyfile.py` checks the retry contract in every ho
 #### An Owner's Own Destination (`ubuntu-1.landfill.click` Only, #442)
 
 `ubuntu-1.landfill.click` is a box its owner pays for. Its telemetry ships to Better Stack exactly as
-every host's does, and by founder order (2026-11-11) **the same scrubbed logs and host metrics also ship
+every host's does, and by founder order (2026-11-11) **the same redacted logs and host metrics also ship
 to the owner's own Axiom account**: two sinks, `axiom_logs` (dataset `fleet-servers-logs`) and
 `axiom_metrics` (dataset `fleet-servers-metrics`), carried in that host's `vector.yaml` beside the two
 Better Stack sinks. **The owner's Axiom receives the owner's box and nothing else.**
@@ -1823,13 +1823,13 @@ Better Stack sinks. **The owner's Axiom receives the owner's box and nothing els
   token (the capital measured both on Vector 0.61.0). A short outage loses nothing. Once the buffer
   fills, the newest events are dropped from this copy only. The test holds every sink in a declared
   block to `drop_newest`.
-- **Scrubbed before it leaves.** `axiom_logs` takes `ai_scrub`, never a raw source: the scrub is the
+- **Redacted before it leaves.** `axiom_logs` takes `ai_edge`, never a raw source: edge one is the
   boundary for anything leaving the box, and this is a second store we cannot purge. `axiom_metrics`
   takes `ai_host_metrics` directly, as the Better Stack metrics sink does.
 - **Dated by the event, bounded on shutdown.** Each sink's `url` names the field that holds the event's
   own time, so Axiom dates an event by when it happened and a batch replayed after an outage is dated
-  correctly. For a log that field is **`dt`**: `ai_scrub` ends `.dt = del(.timestamp)` (Better Stack's
-  field), and measured on Vector 0.61.0, a scrubbed log reaches the sink with `dt` and no
+  correctly. For a log that field is **`dt`**: `ai_edge` ends `.dt = del(.timestamp)` (Better Stack's
+  field), and measured on Vector 0.61.0, a redacted log reaches the sink with `dt` and no
   `timestamp`, so `timestamp-field=timestamp` would date every log line by its arrival. A metric
   keeps `timestamp`. A `url` with a path is used as-is, query included (measured), so its path
   names the dataset, and the test holds each `dataset:` to it. `request.timeout_secs: 15` stops a hanging Axiom from holding
@@ -2292,7 +2292,7 @@ wake runs, before the reboot even begins (2026-11-27: 4 min 8 s of 502 from the 
 
 ---
 
-## Part 5 — Telemetry (Better Stack Vector: host metrics + scrubbed journald)
+## Part 5 — Telemetry (Better Stack Vector: host metrics + redacted journald)
 
 Out-of-band liveness (the capital's `/up` monitor) answers *"is the box alive?"*; **telemetry**
 answers *"what is the box and the daemon actually doing?"* — host metrics (CPU / memory / disk /
@@ -2301,10 +2301,10 @@ load / network) and the journald stream (system logs **plus** the router's own s
 via stdout/stderr). It is the Better Stack **Vector** agent, shipping both to **that host's own**
 Telemetry Source — **"AI"** (ingest host `s2531770.eu-fsn-3.betterstackdata.com`, EU `eu-fsn-3`) for
 `ai.basecradle.com`; the per-host table in Part 2 (*One router, many hosts*) names every host's. This
-mirrors the proven, scrubbed config `basecradle-noc` already runs (basecradle-noc#31/#33).
+mirrors the proven, redacting config `basecradle-noc` already runs (basecradle-noc#31/#33).
 
 > **⚠️ SECURITY — never ship raw journald to an external store (basecradle-noc#33 / basecradle#338).**
-> An unscrubbed install on the NOC box shipped the *entire* journal and leaked three live secrets:
+> An unredacted install on the NOC box shipped the *entire* journal and leaked three live secrets:
 > the source ingest token (~40× — the generated config embeds the token in every component id, and
 > Vector logs component ids constantly), plus a GitHub App token and a heartbeat URL (both from a
 > `sudo` command line — **PAM logs the full argv**). On this box the router escalates every wake via
@@ -2319,7 +2319,7 @@ not Better Stack's generated kitchen-sink. Every host's copy is the same config 
 URIs differing, plus `ubuntu-1`'s declared owner destination (Part 2, *One router, many hosts*). It is tailored to a router box (a webhook daemon +
 Caddy, no database) and has three load-bearing properties:
 
-1. **`journald` → `ai_scrub` → logs sink.** The `ai_scrub` remap **drops** whole events from `sudo`
+1. **`journald` → `ai_edge` → logs sink.** The `ai_edge` remap **drops** whole events from `sudo`
    (the argv leak path) and from Vector itself (the self-logged-token path), **deletes the
    `_CMDLINE` field from every event** (below), and **replaces the known formats of the keys we
    provision for an agent** with a marker (the format block, below).
@@ -2333,17 +2333,17 @@ Caddy, no database) and has three load-bearing properties:
    then `unknown`, so a kernel line with no identifier still reads `[kernel] …` rather than `[] …`.
    The prefix is only as good as the program's *name*, which is why `basecradle-router.service` sets
    `SyslogIdentifier=` — without it the daemon's lines would ship as `[uv] …`, its launcher's name.
-2. **`host_metrics` → metrics sink**, direct (CPU/mem/disk/filesystem/load/host/network). The scrub
+2. **`host_metrics` → metrics sink**, direct (CPU/mem/disk/filesystem/load/host/network). Edge one
    guards the **journald** path only — by design, mirroring NOC. `host_metrics` events are numeric
    gauges with metric-name/host tags; they carry **no** `message`, no `sudo` argv, no
-   `SYSLOG_IDENTIFIER` — there is nothing for the log-shaped `ai_scrub` remap to drop or redact, and
+   `SYSLOG_IDENTIFIER` — there is nothing for the log-shaped `ai_edge` remap to drop or redact, and
    routing them through it would *corrupt* them (it rewrites `.timestamp`→`.dt` and reads log-only
-   fields). So "scrub before the sink" is meaningful only for logs; the secret-leak class
-   (basecradle#338) lives entirely in the journald stream, and that is what `ai_scrub` gates.
+   fields). So "redact before the sink" is meaningful only for logs; the secret-leak class
+   (basecradle#338) lives entirely in the journald stream, and that is what `ai_edge` gates.
    **It does not scrape what it cannot read** (basecradle#414): the `filesystem` collector stats every
    mount in `/proc/mounts`, and the unprivileged `vector` user cannot reach `/sys/kernel/debug/tracing`
    (tracefs, under a `0700` debugfs) — so every 30s scrape logged a `statvfs` permission-denied
-   **ERROR**, ~2,880/day into this box's journal. That noise never left the box (`ai_scrub` drops
+   **ERROR**, ~2,880/day into this box's journal. That noise never left the box (`ai_edge` drops
    Vector's own events, per #338), but a permanent error carpet in the crown-jewels box's journal is
    how an operator learns to skim past ERROR in an incident. `filesystem.filesystems.excludes:
    ["tracefs", "debugfs"]` fixes it: Vector checks the excludes **before** the `statvfs`, so the
@@ -2360,7 +2360,7 @@ Caddy, no database) and has three load-bearing properties:
 basecradle#868). journald's `SYSLOG_IDENTIFIER` is chosen by whoever writes the line: run as the login
 user, `systemd-cat --identifier=basecradle-wake-<agent>` writes a line journald stores and Vector ships
 under that agent's name, and a well-formed contract line written that way was counted under the agent
-like a real one (basecradle-noc#1518). The kernel vouches for `_UID`, so `ai_scrub` checks it:
+like a real one (basecradle-noc#1518). The kernel vouches for `_UID`, so `ai_edge` checks it:
 
 - **The fleet identifiers** are every `basecradle-wake-<agent>` and `basecradle-router`,
   `basecradle-log-grammar`, `verify-recovery.sh`, `basecradle-router-stop-wake` and
@@ -2431,7 +2431,7 @@ the whole command line to the journal, and on a telemetry box that ships it. Pas
 > `sudo` whole-event drop only covers one identifier. `runuser` is not `sudo`: the NOC's
 > `fleet-deploy-runner` handing each agent's entire `agent.env` to `runuser -u <agent> -- env -i
 > KEY=VALUE …` put all seven harness agents' credentials in the log store, unredacted, continuously.
-> `ai_scrub` now `del(."_CMDLINE")` **unconditionally** — guarding the field holds for every program
+> `ai_edge` now `del(."_CMDLINE")` **unconditionally** — guarding the field holds for every program
 > on this box, including ones this repo has never heard of, whereas an allow-list of risky
 > identifiers holds only until the next program puts a secret on its own argv and nothing announces
 > it. Nothing readable is lost: `_COMM`/`_EXE` still name the binary and every line carries the
@@ -2441,7 +2441,7 @@ the whole command line to the journal, and on a telemetry box that ships it. Pas
 > (basecradle-router#213): `wake-runner` passes **no** environment across the `sudo` boundary — the
 > agent's `agent.env` is read *by the agent*, after the privilege drop, from a `0600` file it alone
 > can read — and `python -m basecradle_router probe wake` takes its BCNOC1 marker on **stdin, never
-> argv**. This scrub is the box-wide belt for every *other* program's braces.
+> argv**. Edge one is the box-wide belt for every *other* program's braces.
 
 **The format block is the one place a log line is redacted** (basecradle-router#588; the law is
 `constitution.md` → Security and Responsibility, "Secrets are stopped at two edges"). Nothing before
@@ -2460,7 +2460,7 @@ it rewrites a line: the router writes its lines as they are.
   and no event is dropped by one.
 - **One block, the same bytes on every host that runs it.** `tests/test_vector_pins.py` holds it to one
   digest. A new format is one new line, added on every host in the same change.
-- `tests/vector/ai_scrub.yaml` asserts the exact shipped bytes, run by `vector test` on the boxes'
+- `tests/vector/ai_edge.yaml` asserts the exact shipped bytes, run by `vector test` on the boxes'
   Vector release in CI.
 
 > **A merged change to this file is installed unattended, in the same tick that deploys it — but only
@@ -2512,7 +2512,7 @@ cd /tmp && curl -fsSLO "https://github.com/vectordotdev/vector/releases/download
   && grep " vector_${VECTOR_VERSION}-1_amd64.deb\$" "vector-${VECTOR_VERSION}-SHA256SUMS" | sha256sum -c - \
   && sudo apt-get install -y "./vector_${VECTOR_VERSION}-1_amd64.deb" \
   && rm -f "vector_${VECTOR_VERSION}-1_amd64.deb" "vector-${VECTOR_VERSION}-SHA256SUMS" && cd -
-# the .deb enables+starts Vector on its stock config — stop+disable until the scrubbed config is in place
+# the .deb enables+starts Vector on its stock config — stop+disable until the redacting config is in place
 sudo systemctl disable --now vector
 # REQUIRED: without the journal group the journald source reads nothing, `vector validate` passes,
 # health is green, and the stream is empty
@@ -2539,7 +2539,7 @@ printf '[Service]\nEnvironment=VECTOR_DANGEROUSLY_ALLOW_ENV_VAR_INTERPOLATION=tr
   | sudo tee /etc/systemd/system/vector.service.d/20-env-interpolation.conf >/dev/null
 sudo systemctl daemon-reload
 
-# install the canonical scrubbed config (from the repo checkout), validate, then enable + start.
+# install the canonical redacting config (from the repo checkout), validate, then enable + start.
 # First install only — every later vector.yaml update is the NOC's `deploy-vector` op, run unattended
 # by its auto-converge tick, which installs from the deployed router tree, validates, rolls back on
 # failure, and reads back.
@@ -2562,11 +2562,11 @@ sudo systemctl enable --now vector
 In **Better Stack → Live Tail** for **the host's own** source (**"AI"** for `ai.basecradle.com`): (a)
 system/journald logs flow, (b) the router's own daemon/unit logs flow, (c) host metrics populate the
 **"Host (Vector)"** dashboard (source = the host's), and no key of a listed format stands anywhere (the
-format block is the gate). To test the scrub offline, run the suites CI runs,
+format block is the gate). To test edge one offline, run the suites CI runs,
 `uv run pytest tests/test_vector_unit.py` with `VECTOR_BIN` pointing at the pinned release: it runs
 `vector test` over every host's shipped file with only the writer map's path redirected to a map
 built from a fabricated box (the real path exists only on a box), as the unit runs it. For a one-off
-line, put the `ai_scrub` VRL in a file and run `vector vrl -i <event.json> -p scrub.vrl -o`, with the
+line, put the `ai_edge` VRL in a file and run `vector vrl -i <event.json> -p edge.vrl -o`, with the
 writer check's block taken out (`vector vrl` has no enrichment tables, so its lookup does not compile):
 a synthetic `{"SYSLOG_IDENTIFIER":"sudo",…}` event must come back `aborted`, and a message carrying a
 made-up key of a listed format must come back with its `[REDACTED_…]` marker. Re-test after a reboot:

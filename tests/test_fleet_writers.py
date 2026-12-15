@@ -1,7 +1,7 @@
 """``deploy/bin/fleet-writers`` — the writer map, built offline (#484).
 
 The script is loaded as a module and driven over a fabricated registry and account database: no
-real account is read and nothing is written outside ``tmp_path``. What `ai_scrub` does with the map
+real account is read and nothing is written outside ``tmp_path``. What `ai_edge` does with the map
 is proven by ``tests/vector/ai_writers.yaml`` (run by ``tests/test_vector_unit.py`` on a map this
 same script builds); this suite pins what the map holds, how it is written, and that the script,
 its unit, the daemon's unit and every host's ``vector.yaml`` agree with each other.

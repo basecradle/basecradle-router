@@ -1,4 +1,4 @@
-"""Every host's log scrub is the one approved block, byte for byte (#588).
+"""Every host's edge one is the one approved block, byte for byte (#588).
 
 The log forwarder is the edge where a secret is stopped on its way off a server
 (`constitution.md` → Security and Responsibility, "Secrets are stopped at two edges"). @origin
@@ -31,8 +31,8 @@ def test_every_hosts_file_carries_the_approved_block(host: str) -> None:
     assert text.count(BEFORE) == 1 and text.count(AFTER) == 1
     block = text[text.index(BEFORE) + len(BEFORE) : text.index(AFTER)]
     assert hashlib.sha256(block.encode()).hexdigest() == BLOCK, (
-        "a host's scrub is not the approved block. Its bytes are @origin's decision: a changed or "
-        "added rule is raised on an issue, then lands in every host's file with this digest."
+        "a host's edge one is not the approved block. Its bytes are @origin's decision: a changed "
+        "or added rule is raised on an issue, then lands in every host's file with this digest."
     )
     # And nothing outside it rewrites the message before the line is joined.
     rest = text.replace(block, "")
