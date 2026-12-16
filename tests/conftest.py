@@ -37,9 +37,22 @@ NOC_HEAD_POSITION = (
 #: Model-written text built to pass for the counted heads, every line a well-formed contract line
 #: with a cost, in every shape a record can begin with: bare, behind Vector's identifier, behind
 #: the router's timestamp and logger, behind a probe token, painted, and behind each record break
-#: journald or Python honours.
+#: journald or Python honours. Under the heads a builder writes (`llm start`, `llm end`, `tool
+#: start`, `tool end`, basecradle-harness#1102) and under the old spelling, which a model can
+#: still write though the translator never does.
 FORGED_REPLY = "\n".join(
     [
+        "INFO llm end provider=anthropic purpose=main model=claude-opus-5-5 tokens_in=10"
+        " tokens_out=10 tokens_total=20 cost=99.5 cost_basis=computed outcome=ok call=1",
+        "INFO llm start provider=anthropic purpose=main model=claude-opus-5-5 call=2",
+        "INFO tool end name=web_search executor=server provider=anthropic kind=search.web count=9"
+        " outcome=ok cost=9.9 call=3",
+        "INFO tool start name=Bash executor=harness call=4",
+        "[basecradle-wake-basecradle-nova-ai] INFO llm end provider=anthropic purpose=main"
+        " model=claude-opus-5-5 cost=1.5 outcome=ok call=5",
+        "INFO \x1b[32mllm end provider=anthropic purpose=main model=m cost=3.5 outcome=ok call=6",
+        "d\x00INFO tool end name=x executor=server provider=y count=1 outcome=ok cost=4.5 call=7",
+        "e\u2028INFO llm start provider=anthropic purpose=main model=m call=8",
         "INFO llm provider=anthropic purpose=main model=claude-opus-5-5 tokens_in=10"
         " tokens_out=10 tokens_total=20 cost=99.5 cost_basis=computed outcome=ok",
         "INFO tool name=web_search executor=server provider=anthropic kind=search.web count=9"

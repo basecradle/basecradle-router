@@ -20,8 +20,10 @@ import pytest
 
 from basecradle_router import claude_stream as cs
 from basecradle_router.claude_stream import (
-    LLM_HEAD,
-    TOOL_HEAD,
+    LLM_END,
+    LLM_START,
+    TOOL_END,
+    TOOL_START,
     TRANSCRIPT_WAIT,
     UNPRICED_HEAD,
     Translator,
@@ -42,14 +44,24 @@ LLM_FIELDS = {
     "provider", "purpose", "kind", "endpoint", "residency", "model", "duration", "tokens_in",
     "tokens_out", "tokens_total", "cached_tokens", "cache_write_tokens", "tokens_reasoning",
     "cost", "cost_basis", "cost_gap", "outcome", "category", "attempt", "reason", "detail",
-    "retry_after", "next_in", "generation_id",
+    "retry_after", "next_in", "call", "generation_id",
 }  # fmt: skip
 TOOL_FIELDS = {
     "name", "executor", "provider", "kind", "model", "count", "duration", "outcome", "reason",
-    "error", "cost", "cost_basis", "cost_gap", "generation_id",
+    "error", "cost", "cost_basis", "cost_gap", "call", "generation_id",
 }  # fmt: skip
+#: A start names the work and where it sits, and nothing more (the contract's head tables): never
+#: what it was asked to do, never a figure, never a verdict.
+LLM_START_FIELDS = {"provider", "purpose", "model", "call"}
+TOOL_START_FIELDS = {"name", "executor", "call"}
 UNPRICED_FIELDS = {"provider", "model", "charge", "reason"}
-HEADS = {LLM_HEAD: LLM_FIELDS, TOOL_HEAD: TOOL_FIELDS, UNPRICED_HEAD: UNPRICED_FIELDS}
+HEADS = {
+    LLM_START: LLM_START_FIELDS,
+    LLM_END: LLM_FIELDS,
+    TOOL_START: TOOL_START_FIELDS,
+    TOOL_END: TOOL_FIELDS,
+    UNPRICED_HEAD: UNPRICED_FIELDS,
+}
 _HEAD = "|".join(re.escape(head) for head in HEADS)
 
 #: One structured line: severity, a head, then key=value fields (a value is bare or quoted).
@@ -112,7 +124,7 @@ def fields(line: str) -> dict[str, str]:
 
 
 def llm_lines(lines: list[str]) -> list[dict[str, str]]:
-    return [fields(line) for line in lines if headed(line, LLM_HEAD)]
+    return [fields(line) for line in lines if headed(line, LLM_END)]
 
 
 def headed(line: str, head: str) -> bool:
@@ -151,6 +163,8 @@ def test_every_call_and_fee_line_carries_the_bare_contract_head(name: str) -> No
     for line in run(name):
         if re.match(rf"\A(INFO|WARNING|ERROR) ({_HEAD}) ", line):
             assert STRUCTURED.match(line), line
+        # The old spelling (`llm provider=`, `tool name=`) is never written again (issue #1102).
+        assert not re.match(r"\A(INFO|WARNING|ERROR) (llm|tool) [a-z_]+=", line), line
 
 
 @pytest.mark.parametrize("name", ALL)
@@ -212,7 +226,7 @@ def test_a_wakes_lines_add_up_to_claude_codes_stated_total_to_the_last_digit(nam
     dollars = sum(
         float(fields(line)["cost"])
         for line in out
-        if (headed(line, LLM_HEAD) or headed(line, TOOL_HEAD)) and " cost=" in line
+        if (headed(line, LLM_END) or headed(line, TOOL_END)) and " cost=" in line
     )
     assert dollars == pytest.approx(result["total_cost_usd"], abs=1e-9)
     for model, figures in result["modelUsage"].items():
@@ -226,28 +240,41 @@ def test_a_wakes_lines_add_up_to_claude_codes_stated_total_to_the_last_digit(nam
 
 
 def test_a_tool_run_renders_the_contract_lines() -> None:
+    # A call starts at its `requesting` and ends at its `message_stop`; a tool use starts at its
+    # `tool_use` block, which arrives while its call is still streaming, and ends at its result.
+    # A tool that errors ends `tool_error`, its WARNING companion under the same call; the refused
+    # Write has a start, because the stream shows the block before the permission decision.
     assert run("tools") == [
-        "INFO llm provider=anthropic purpose=main residency=global model=claude-opus-5-5"
+        "INFO llm start provider=anthropic purpose=main model=claude-opus-5-5 call=1",
+        "INFO tool start name=Bash executor=harness call=2",
+        "INFO llm end provider=anthropic purpose=main residency=global model=claude-opus-5-5"
         " duration=2.50s tokens_in=27040 tokens_out=74 tokens_total=27114 cached_tokens=11379"
         " cache_write_tokens=15659 tokens_reasoning=0 cost=0.1290358 cost_basis=computed"
-        " outcome=ok generation_id=req_011FabNova01Call0001",
-        "INFO tool name=Bash executor=harness duration=0.16s outcome=ok",
-        "INFO llm provider=anthropic purpose=main residency=global model=claude-opus-5-5"
+        " outcome=ok call=1 generation_id=req_011FabNova01Call0001",
+        "INFO tool end name=Bash executor=harness duration=0.16s outcome=ok call=2",
+        "INFO llm start provider=anthropic purpose=main model=claude-opus-5-5 call=3",
+        "INFO tool start name=Bash executor=harness call=4",
+        "INFO llm end provider=anthropic purpose=main residency=global model=claude-opus-5-5"
         " duration=3.00s tokens_in=27160 tokens_out=85 tokens_total=27245 cached_tokens=27038"
         " cache_write_tokens=120 tokens_reasoning=0 cost=0.0080756 cost_basis=computed"
-        " outcome=ok generation_id=req_011FabNova01Call0002",
-        "INFO tool name=Bash executor=harness duration=0.05s outcome=error reason=tool_error",
-        'WARNING tool name=Bash error="Exit code 2 ls: cannot access'
-        " '/home/basecradle-nova-ai/clone/missing': No such file or directory\"",
-        "INFO tool name=Write executor=harness duration=0.02s outcome=error reason=withheld",
-        "INFO llm provider=anthropic purpose=main residency=global model=claude-opus-5-5"
+        " outcome=ok call=3 generation_id=req_011FabNova01Call0002",
+        "INFO tool end name=Bash executor=harness duration=0.05s outcome=error reason=tool_error"
+        " call=4",
+        'WARNING tool end name=Bash error="Exit code 2 ls: cannot access'
+        " '/home/basecradle-nova-ai/clone/missing': No such file or directory\" call=4",
+        "INFO llm start provider=anthropic purpose=main model=claude-opus-5-5 call=5",
+        "INFO tool start name=Write executor=harness call=6",
+        "INFO tool end name=Write executor=harness duration=0.02s outcome=error reason=withheld"
+        " call=6",
+        "INFO llm end provider=anthropic purpose=main residency=global model=claude-opus-5-5"
         " duration=5.50s tokens_in=27320 tokens_out=150 tokens_total=27470 cached_tokens=27158"
         " cache_write_tokens=160 tokens_reasoning=0 cost=0.0097196 cost_basis=computed"
-        " outcome=ok generation_id=req_011FabNova01Call0003",
-        "INFO llm provider=anthropic purpose=main residency=global model=claude-opus-5-5"
+        " outcome=ok call=5 generation_id=req_011FabNova01Call0003",
+        "INFO llm start provider=anthropic purpose=main model=claude-opus-5-5 call=7",
+        "INFO llm end provider=anthropic purpose=main residency=global model=claude-opus-5-5"
         " duration=3.75s tokens_in=27624 tokens_out=156 tokens_total=27780 cached_tokens=27318"
         " cache_write_tokens=304 tokens_reasoning=151 cost=0.0110236 cost_basis=computed"
-        " outcome=ok generation_id=req_011FabNova01Call0004",
+        " outcome=ok call=7 generation_id=req_011FabNova01Call0004",
         "> Done: the work is finished.",
         "INFO Claude Code ended after 4 turn(s) (completed).",
     ]
@@ -267,14 +294,20 @@ def test_the_call_line_uses_the_final_usage_never_the_assistant_lines_placeholde
 
 
 def test_retries_are_their_own_lines_and_the_failure_names_its_attempts() -> None:
+    # Each `api_retry` ends the attempt in flight, and the next attempt starts directly after it,
+    # with a new call: the stream writes nothing when it goes out. The failure ends the last one,
+    # and its duration is still the whole wait, from the first `requesting`.
     assert run("retried") == [
-        "WARNING llm provider=anthropic purpose=main model=claude-opus-5-5"
-        " outcome=retrying attempt=1/3 reason=transport next_in=0.51s",
-        "WARNING llm provider=anthropic purpose=main model=claude-opus-5-5"
-        " outcome=retrying attempt=2/3 reason=transport next_in=1.04s",
-        "WARNING llm provider=anthropic purpose=main model=claude-opus-5-5"
+        "INFO llm start provider=anthropic purpose=main model=claude-opus-5-5 call=1",
+        "WARNING llm end provider=anthropic purpose=main model=claude-opus-5-5"
+        " outcome=retrying attempt=1/3 reason=transport next_in=0.51s call=1",
+        "INFO llm start provider=anthropic purpose=main model=claude-opus-5-5 call=2",
+        "WARNING llm end provider=anthropic purpose=main model=claude-opus-5-5"
+        " outcome=retrying attempt=2/3 reason=transport next_in=1.04s call=2",
+        "INFO llm start provider=anthropic purpose=main model=claude-opus-5-5 call=3",
+        "WARNING llm end provider=anthropic purpose=main model=claude-opus-5-5"
         ' duration=0.75s outcome=failed attempt=3/3 reason=transport detail="API Error:'
-        ' Connection refused — a firewall or proxy may be blocking it (ECONNREFUSED)"',
+        ' Connection refused — a firewall or proxy may be blocking it (ECONNREFUSED)" call=3',
         "> API Error: Connection refused — a firewall or proxy may be blocking it (ECONNREFUSED)",
         "INFO Claude Code ended after 1 turn(s) (api_error).",
     ]
@@ -321,14 +354,42 @@ def test_a_refusal_is_its_own_outcome() -> None:
     assert "duration" in first  # the contract requires it on `refused`
 
 
-def test_a_stopped_stream_writes_no_line_for_the_call_it_cut_and_says_so() -> None:
+def test_a_stop_ends_the_call_it_cut_as_stopped_and_says_so() -> None:
+    # The harness's words for a stop (issue #1102): `failed reason=stopped`, at WARNING, with the
+    # time it had run and no tokens or cost.
     assert run("stopped", stopped_by="TERM") == [
+        "INFO llm start provider=anthropic purpose=main model=claude-opus-5-5 call=1",
+        "WARNING llm end provider=anthropic purpose=main model=claude-opus-5-5 duration=2.75s"
+        " outcome=failed reason=stopped call=1",
         "WARNING Claude Code's stream ended after a SIGTERM: 1 model call(s) and 0 tool use(s)"
-        " in flight have no line, and with no final result there is no stated total, so no"
-        " closing line: a call neither the stream nor the transcripts itemize, such as a helper"
-        " model's, has no line.",
+        " in flight are ended above as stopped, 0 subagent call(s) cut short have no line, and"
+        " with no final result there is no stated total, so no closing line: a call neither the"
+        " stream nor the transcripts itemize, such as a helper model's, has no line.",
     ]
-    assert run("stopped")[-1].startswith("WARNING Claude Code's stream ended without a result:")
+
+
+def test_a_crash_leaves_its_starts_open_and_says_so() -> None:
+    # A stream that ends with neither a result nor a signal: the call's start stays open, which
+    # is what an open start means.
+    assert run("stopped") == [
+        "INFO llm start provider=anthropic purpose=main model=claude-opus-5-5 call=1",
+        "WARNING Claude Code's stream ended without a result: 1 model call(s) and 0 tool use(s)"
+        " in flight have a start and no end, 0 subagent call(s) cut short have no line, and with"
+        " no final result there is no stated total, so no closing line: a call neither the"
+        " stream nor the transcripts itemize, such as a helper model's, has no line.",
+    ]
+
+
+def test_a_stop_ends_a_tool_use_it_cut_as_stopped() -> None:
+    # The stopped subagent run: the Agent tool use was still running when the stop landed.
+    out = run("stopped_subagent", stopped_by="TERM")
+    (stopped,) = [line for line in out if "reason=stopped" in line]
+    assert stopped == (
+        "WARNING tool end name=Agent executor=harness duration=4.75s outcome=error"
+        " reason=stopped call=2"
+    )
+    assert "INFO tool start name=Agent executor=harness call=2" in out
+    assert "error=" not in stopped  # a use cut off by a stop has no text to show
 
 
 def test_every_line_before_a_crash_is_written_as_it_arrives() -> None:
@@ -359,9 +420,9 @@ def test_a_subagent_with_no_transcript_is_counted_its_dollars_in_the_closing_lin
     ]  # once per wake per gap
     closing = [line for line in llm_lines(out) if line["purpose"] == "helper"]
     assert closing == [fields(
-        "INFO llm provider=anthropic purpose=helper model=claude-opus-5-5 tokens_in=42152"
+        "INFO llm end provider=anthropic purpose=helper model=claude-opus-5-5 tokens_in=42152"
         " tokens_out=128 tokens_total=42280 cached_tokens=20668 cache_write_tokens=21480"
-        " cost=0.1141096 cost_basis=computed outcome=ok"
+        " cost=0.1141096 cost_basis=computed outcome=ok call=8"
     )]  # fmt: skip
     assert (
         "INFO The helper line above for claude-opus-5-5 is not one call: it is the rest of the"
@@ -390,9 +451,9 @@ def test_a_helper_model_the_stream_never_shows_is_the_closing_line() -> None:
     ] * 3
     (closing,) = [line for line in llm_lines(out) if line["purpose"] == "helper"]
     assert closing == fields(
-        "INFO llm provider=anthropic purpose=helper model=claude-haiku-5-5 tokens_in=14249"
+        "INFO llm end provider=anthropic purpose=helper model=claude-haiku-5-5 tokens_in=14249"
         " tokens_out=507 tokens_total=14756 cached_tokens=0 cost=0.0116784 cost_basis=computed"
-        " outcome=ok"
+        " outcome=ok call=6"
     )
     # No `kind`, no `duration`, no `generation_id`: the contract's builder auxiliary call.
     assert not {"kind", "duration", "generation_id"} & set(closing)
@@ -454,12 +515,13 @@ def test_a_server_side_search_is_a_server_tool_line_with_its_fee() -> None:
             event["modelUsage"]["claude-opus-5-5"]["costUSD"] += 0.02
 
     out = translate(rewrite("max_turns", search))
-    call = out.index(next(line for line in out if headed(line, LLM_HEAD)))
+    call = out.index(next(line for line in out if headed(line, LLM_END)))
     assert out[call + 1] == (
-        "INFO tool name=web_search executor=server provider=anthropic kind=search.web"
-        " count=2"
-        " outcome=ok cost=0.02 cost_basis=computed generation_id=req_011FabNova03Call0001"
-    )
+        "INFO tool end name=web_search executor=server provider=anthropic kind=search.web"
+        " count=2 outcome=ok cost=0.02 cost_basis=computed call=3"
+        " generation_id=req_011FabNova03Call0001"
+    )  # it stands alone: nothing in the stream says when the vendor ran it
+    assert not [line for line in out if line.startswith("INFO tool start name=web_search")]
     # The fee is part of what was priced, so the end finds Claude Code's figure matched.
     assert not [line for line in out if "rate table may be stale" in line]
 
@@ -529,8 +591,8 @@ def test_a_server_tool_and_a_harness_tool_share_the_one_tool_head() -> None:
             event["event"]["usage"]["server_tool_use"] = {"web_fetch_requests": 1}
 
     out = translate(rewrite("max_turns", search))
-    assert any(line.startswith("INFO tool name=web_fetch executor=server") for line in out)
-    assert any(line.startswith("INFO tool name=Bash executor=harness") for line in out)
+    assert any(line.startswith("INFO tool end name=web_fetch executor=server") for line in out)
+    assert any(line.startswith("INFO tool end name=Bash executor=harness") for line in out)
 
 
 def test_stream_json_cut_mid_line_is_counted_and_never_written() -> None:
@@ -657,11 +719,16 @@ def test_calls_that_never_open_are_said_loudly() -> None:
         )
     )
     # Nothing was itemized, so the closing line holds the whole stated total: dollars right,
-    # and the warning says why no call has a line of its own.
-    assert [line["purpose"] for line in llm_lines(out)] == ["helper"]
+    # and the warning says why no call has a line of its own. The request still out at the result
+    # is ended as one the translator could not read, never left reading as running.
+    assert [(line["purpose"], line["outcome"], line.get("reason")) for line in llm_lines(out)] == [
+        ("helper", "ok", None),
+        ("main", "failed", "invalid_response"),
+    ]
     (warning,) = [line for line in out if "could not place" in line]
     assert warning.startswith(UNPLACED)
     for shape in (
+        "1 model call(s) still open at the result",
         "4 main-thread message(s) that came with no stream events",
         "4 message_delta(s) that matched no open model call",
         "4 message_stop(s) that matched no open model call",
@@ -673,7 +740,7 @@ def test_calls_that_never_open_are_said_loudly() -> None:
 def test_a_stream_with_no_stream_events_at_all_is_said_loudly() -> None:
     # What a missing --include-partial-messages, or a Claude Code that dropped them, looks like.
     out = translate(_drop("tools", lambda e: e["type"] != "stream_event"))
-    assert [line["purpose"] for line in llm_lines(out)] == ["helper"]
+    assert [line["purpose"] for line in llm_lines(out)] == ["helper", "main"]
     assert any(
         line.startswith(UNPLACED)
         and "4 main-thread message(s) that came with no stream events" in line
@@ -1109,9 +1176,13 @@ def test_a_stopped_run_never_waits_on_its_transcripts(tmp_path: Path) -> None:
     for line in (_init(), _named("msg_01FabNova99Call0001")):
         translator.feed(line)
     translator.finish(stopped_by="TERM")
-    # Unfinished in a stopped run: cut short, so no line, as a main-thread call cut short has none.
+    # Unfinished in a stopped run: cut short, so no line; it never had a start either.
     assert not _subagent_lines(out)
-    assert out[-1].startswith("WARNING Claude Code's stream ended after a SIGTERM: 1 model call(s)")
+    assert not [line for line in out if headed(line, LLM_START)]
+    assert out[-1].startswith(
+        "WARNING Claude Code's stream ended after a SIGTERM: 0 model call(s) and 0 tool use(s)"
+        " in flight are ended above as stopped, 1 subagent call(s) cut short have no line,"
+    )
 
 
 def test_a_finished_usage_with_no_token_counts_is_never_a_free_call(tmp_path: Path) -> None:
@@ -1215,9 +1286,9 @@ def test_the_closing_line_carries_the_remainder_of_each_model() -> None:
     out = run("subagent_websearch")
     (closing,) = [line for line in llm_lines(out) if line["purpose"] == "helper"]
     assert closing == fields(
-        "INFO llm provider=anthropic purpose=helper model=claude-haiku-5-5 tokens_in=14014"
+        "INFO llm end provider=anthropic purpose=helper model=claude-haiku-5-5 tokens_in=14014"
         " tokens_out=781 tokens_total=14795 cached_tokens=0 tokens_reasoning=399 cost=0.0117919"
-        " cost_basis=computed outcome=ok"
+        " cost_basis=computed outcome=ok call=13"
     )  # the helper's tokens and its search fee, as Claude Code billed them
 
 
@@ -1538,7 +1609,9 @@ def test_the_forged_reply_is_what_the_noc_would_count_unquoted(noc_counted_head,
     import re as _re
 
     raw = [line for line in _re.split(r"[\n\r\x00\u2028]", forged_reply) if line]
-    assert sum(1 for line in raw if noc_counted_head.match(line)) >= 8
+    assert sum(1 for line in raw if noc_counted_head.match(line)) >= 16
+    for head in ("llm start", "llm end", "tool start", "tool end"):  # the heads a builder writes
+        assert any(noc_counted_head.match(line) and f" {head} " in line for line in raw), head
 
 
 def test_no_line_of_a_reply_can_stand_at_the_heads_position(noc_counted_head, forged_reply):
@@ -1566,7 +1639,10 @@ def test_a_stopped_run_with_no_transcript_directory_cuts_its_named_calls_short()
         [_init(), _named("msg_01FabNova99Call0001")], stopped_by="TERM", home=TRANSCRIPTS / "x"
     )
     assert not llm_lines(out)
-    assert out[-1].startswith("WARNING Claude Code's stream ended after a SIGTERM: 1 model call(s)")
+    assert out[-1].startswith(
+        "WARNING Claude Code's stream ended after a SIGTERM: 0 model call(s) and 0 tool use(s)"
+        " in flight are ended above as stopped, 1 subagent call(s) cut short have no line,"
+    )
 
 
 def test_a_host_is_said_on_a_run_that_never_ended() -> None:
@@ -1616,3 +1692,231 @@ def test_the_transcript_warning_names_the_versions_it_read(tmp_path: Path) -> No
 def test_a_crlf_is_one_break_and_a_trailing_break_writes_nothing() -> None:
     assert cs.quoted("a\r\nb\r\n") == ["> a", "> b"]
     assert cs.quoted("a\n\nb") == ["> a", ">", "> b"]
+
+
+# --- a start and an end for every attempt and every tool use (basecradle-harness#1102) ----------
+
+
+def _pairs(out: list[str]) -> tuple[dict[str, str], dict[str, str], list[str]]:
+    """Every start and end by its ``call=``, held to rule 1 on the way, and the ends left alone.
+
+    Returns the starts with no end, the ends with no start (an end that stands alone), and the
+    starts' calls in order. Each start's call is its own, each end's call is its own (the WARNING
+    companion of a tool end shares its end's, after it, and is no end), an end follows its start
+    under the matching head, and every call is minted from one counter, so they appear in order.
+    """
+    starts: dict[str, str] = {}
+    ends: dict[str, str] = {}
+    alone: dict[str, str] = {}
+    seen: list[int] = []
+    for line in out:
+        head = next(
+            (h for h in (LLM_START, LLM_END, TOOL_START, TOOL_END) if headed(line, h)), None
+        )
+        if head is None:
+            continue
+        found = fields(line)
+        call = found["call"]
+        assert re.fullmatch(r"[1-9][0-9]*", call), line  # short: a decimal token
+        if head == TOOL_END and "error" in found:
+            assert ends.get(call, alone.get(call, "")).startswith("INFO tool end "), line
+            continue
+        if head in (LLM_START, TOOL_START):
+            assert call not in starts and call not in ends and call not in alone, line
+            starts[call] = line
+        else:
+            assert call not in ends and call not in alone, line
+            start = starts.get(call)
+            if start is None:
+                alone[call] = line
+            else:
+                assert headed(start, LLM_START if head == LLM_END else TOOL_START), (start, line)
+                ends[call] = line
+        if int(call) not in seen:
+            seen.append(int(call))
+    assert seen == list(range(1, len(seen) + 1)), "one counter per wake, minted in order"
+    open_starts = {call: line for call, line in starts.items() if call not in ends}
+    return open_starts, alone, list(starts)
+
+
+@pytest.mark.parametrize("name", ALL)
+@pytest.mark.parametrize("stop", ["as captured", "TERM"])
+def test_every_start_has_exactly_one_end_in_a_run_that_ended_or_was_stopped(
+    name: str, stop: str
+) -> None:
+    # Rule 1, over every fixture: a run that ended normally or was stopped by a signal leaves no
+    # start open. "As captured" ends each fixture as its run did; the stopped captures end on
+    # their stop's TERM. "TERM" stops every run where its stream ends.
+    out = run(name, stopped_by="TERM" if stop == "TERM" else stopped_by(name))
+    open_starts, _alone, _starts = _pairs(out)
+    assert not open_starts
+
+
+@pytest.mark.parametrize("name", sorted(STOPPED))
+def test_a_crash_leaves_open_exactly_the_work_in_flight(name: str) -> None:
+    # The stopped captures read with no signal: a crash. Only what was in flight stays open, and
+    # every start that ended has exactly one end.
+    open_starts, _alone, _starts = _pairs(run(name))
+    stopped = [fields(line)["call"] for line in run(name, stopped_by="TERM")
+               if "reason=stopped" in line]  # fmt: skip
+    assert sorted(open_starts) == sorted(stopped) and open_starts
+
+
+def test_every_cut_of_a_stream_pairs_its_starts_on_a_stop_and_leaves_them_open_on_a_crash() -> None:
+    # A stop or a crash can land after any line: cut each capture after every line.
+    for name in ("tools", "retried", "subagent", "background_subagents"):
+        lines = (FIXTURES / f"{name}.jsonl").read_text().splitlines()
+        for cut in range(len(lines)):
+            stopped = translate(lines[: cut + 1], stopped_by="TERM", home=home_of(name))
+            assert not _pairs(stopped)[0], (name, cut)
+            crashed = translate(lines[: cut + 1], home=home_of(name))
+            assert set(_pairs(crashed)[0]) == {
+                fields(line)["call"] for line in stopped if "reason=stopped" in line
+            }, (name, cut)
+
+
+def test_a_start_never_says_what_the_step_was_asked_to_do() -> None:
+    # Rule 3: no command, path, query, prompt or argument on a start line, whatever the input.
+    asked = "rm -rf /home/basecradle-nova-ai/clone/FORGED_PATH --prompt FORGED_PROMPT"
+
+    def forge(event: dict[str, Any]) -> None:
+        if event["type"] == "assistant":
+            for block in event["message"]["content"]:
+                if block.get("type") == "tool_use":
+                    block["input"] = {"command": asked, "description": asked, "query": asked}
+
+    out = translate(rewrite("tools", forge))
+    starts = [line for line in out if headed(line, LLM_START) or headed(line, TOOL_START)]
+    assert len(starts) == 7
+    for line in starts:
+        assert "FORGED" not in line and "rm -rf" not in line, line
+        head = LLM_START if headed(line, LLM_START) else TOOL_START
+        assert set(fields(line)) == HEADS[head], line  # exactly these fields, never another
+    # And the start helpers are never handed it: their signatures take no input at all.
+    import inspect
+
+    assert list(inspect.signature(Translator._llm_start).parameters) == ["self", "model"]
+    assert list(inspect.signature(Translator._tool_start).parameters) == [
+        "self", "name", "at", "now",
+    ]  # fmt: skip
+
+
+@pytest.mark.parametrize("name", ["tools", "max_turns", "websearch", "subagent"])
+def test_a_main_call_starts_at_its_request_and_ends_at_its_stop(name: str) -> None:
+    # A normal call, and one in a run that ended at its turn limit (max_turns): every main
+    # call's billed end carries the call its `requesting` started.
+    out = run(name)
+    _open, _alone, starts = _pairs(out)
+    billed = [line for line in llm_lines(out) if "duration" in line]
+    assert [line["call"] for line in billed] == [
+        call for call in starts if headed(next(x for x in out if f" call={call}" in x), LLM_START)
+    ]
+
+
+def test_a_failed_call_ends_the_attempt_its_request_started() -> None:
+    out = run("failed_model")
+    assert out[:2] == [
+        "INFO llm start provider=anthropic purpose=main model=claude-nonexistent-model-9 call=1",
+        "WARNING llm end provider=anthropic purpose=main model=claude-nonexistent-model-9"
+        " duration=0.25s outcome=failed reason=config:model_not_found detail=\"There's an issue"
+        " with the selected model (claude-nonexistent-model-9). It may not exist or you may not"
+        ' have access to it. Run --model to pick a different model." call=1'
+        " generation_id=req_011FabNova02Call0001",
+    ]
+
+
+def test_a_retry_or_a_failure_with_nothing_in_flight_stands_alone() -> None:
+    retry = json.dumps({"type": "system", "subtype": "api_retry", "attempt": 1, "max_retries": 2,
+                        "error_status": 529, "retry_delay_ms": 500})  # fmt: skip
+    failure = json.dumps({"type": "assistant", "parent_tool_use_id": None,
+                          "message": {"model": "<synthetic>", "content": []},
+                          "is_api_error_message": True, "api_error_status": 529})  # fmt: skip
+    out = translate([_init(), retry, failure, RESULT])
+    assert [line.split(" call=")[0][:40] for line in out[:3]] == [
+        "WARNING llm end provider=anthropic purpo",  # the retry: nothing started, so alone
+        "INFO llm start provider=anthropic purpos",  # the attempt the retry says goes next
+        "WARNING llm end provider=anthropic purpo",  # which the failure ends
+    ]
+    open_starts, alone, _starts = _pairs(out)
+    assert not open_starts and list(alone) == ["1"]
+
+
+def test_a_call_with_no_request_line_starts_at_its_message_start() -> None:
+    out = translate([_init(), _start("msg_01FabNova93Call0001"), _event("message_delta"),
+                     _event("message_stop"), RESULT])  # fmt: skip
+    assert out[0] == "INFO llm start provider=anthropic purpose=main model=claude-opus-5-5 call=1"
+    assert llm_lines(out)[0]["call"] == "1"
+
+
+def test_a_second_request_line_continues_the_attempt_still_out() -> None:
+    asking = json.dumps({"type": "system", "subtype": "status", "status": "requesting"})
+    out = translate([_init(), asking, asking, _start("msg_01FabNova94Call0001"),
+                     _event("message_delta"), _event("message_stop"), RESULT])  # fmt: skip
+    assert [line for line in out if headed(line, LLM_START)] == [
+        "INFO llm start provider=anthropic purpose=main model=claude-opus-5-5 call=1"
+    ]
+    assert not _pairs(out)[0]
+
+
+def test_an_mcp_tool_starts_and_ends_under_its_executor() -> None:
+    def mcp(event: dict[str, Any]) -> None:
+        if event["type"] == "assistant":
+            for block in event["message"]["content"]:
+                if block.get("type") == "tool_use" and block["name"] == "Bash":
+                    block["name"] = "mcp__github__search_issues"
+
+    out = translate(rewrite("tools", mcp))
+    assert out[1] == "INFO tool start name=mcp__github__search_issues executor=mcp call=2"
+    assert out[3] == (
+        "INFO tool end name=mcp__github__search_issues executor=mcp duration=0.16s outcome=ok"
+        " call=2"
+    )
+
+
+def test_subagent_calls_stand_alone_and_their_tool_uses_pair() -> None:
+    # Background subagents: nothing in the stream says when a subagent's call began, so each of
+    # its ends (written at the close, from its transcript) stands alone; its tool uses are in the
+    # stream, so each has a start at its block and an end at its result.
+    out = run("background_subagents")
+    open_starts, alone, _starts = _pairs(out)
+    assert not open_starts
+    sub = {line["call"] for line in _subagent_lines(out)}
+    assert len(sub) == 6 and sub <= set(alone)
+    named = {block["id"] for e in _events("background_subagents") if e["type"] == "assistant"
+             and e["parent_tool_use_id"] for block in e["message"]["content"]
+             if block.get("type") == "tool_use"}  # fmt: skip
+    subagent_tools = [line for line in out if headed(line, TOOL_START)]
+    assert len(subagent_tools) == len(named) + 2  # and the two Agent uses that launched them
+
+
+def test_a_subagents_failed_call_stands_alone() -> None:
+    failure = {"type": "assistant", "parent_tool_use_id": "toolu_01FabNova99Tool0001",
+               "message": {"model": "<synthetic>", "content": []},
+               "is_api_error_message": True, "api_error_status": 529}  # fmt: skip
+    out = translate([_init(), json.dumps(failure), RESULT])
+    (line,) = llm_lines(out)
+    assert line["outcome"] == "failed" and not [x for x in out if headed(x, LLM_START)]
+
+
+def test_starts_still_open_at_the_result_end_as_unread_never_running() -> None:
+    # A stream the translator could not place: the run answered with the work still open, so
+    # each start ends as the contract's `invalid_response`, with no duration it cannot know.
+    out = translate(
+        _drop(
+            "tools",
+            lambda e: (
+                not (e["type"] == "stream_event" and e["event"]["type"] == "message_stop")
+                and not (e["type"] == "user" and "toolu_01FabNova01Tool0001" in json.dumps(e))
+            ),
+        )
+    )
+    assert not _pairs(out)[0]
+    unread = [fields(line) for line in out if "reason=invalid_response" in line]
+    assert [(line.get("purpose"), line.get("name"), line["outcome"]) for line in unread] == [
+        ("main", None, "failed")
+    ] * 4 + [(None, "Bash", "error")]
+    assert all("duration" not in line and "cost" not in line for line in unread)
+    assert all(line.startswith("WARNING ") for line in out if "reason=invalid_response" in line)
+    (warning,) = [line for line in out if "could not place" in line]
+    assert "4 model call(s) still open at the result" in warning
+    assert "1 tool use(s) never answered by the result" in warning
