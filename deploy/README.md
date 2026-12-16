@@ -214,25 +214,31 @@ where it always went. The translation is `src/basecradle_router/claude_stream.py
 `anthropic_rates.py`; how each line maps from the stream, and what the stream cannot itemize, is in
 that module's docstring.
 
-- **What lands.** One `llm` line per model call, one `tool` line per tool use (a `WARNING tool …
-  error=` companion for a failed run), one `cost unpriced` line per wake per gap, one closing `llm`
-  line per model for what Claude Code billed that no call itemizes, and prose: each reply as its
-  `result` arrives, then the run's turn count and why it ended. **No `wake` line**: the router's own
+- **What lands.** An `llm start` and an `llm end` per model-call attempt, a `tool start` and a
+  `tool end` per tool use (a `WARNING tool end … error=` companion for a failed run), each pair
+  joined by one `call=`, one `cost unpriced` line per wake per gap, one closing `llm end` line per
+  model for what Claude Code billed that no call itemizes, and prose: each reply as its `result`
+  arrives, then the run's turn count and why it ended. A call starts at the `system/status
+  requesting` line its `duration` runs from, and a tool use at its `tool_use` block, so a refused
+  use has a start too. An end the stream shows no beginning for stands alone with a `call=` of its
+  own: a subagent's call, a tool the vendor ran (`executor=server`), and the closing line. A retry
+  ends its attempt `outcome=retrying` and the next attempt starts directly after it. A start never
+  says what the work was asked to do. **No `wake` line**: the router's own
   `stage=wake` line is a builder wake's record. A subagent's calls are `purpose=main`: a subagent
   is the builder's own turn.
 - **Model-written text is quoted.** The reply, the run's `errors` and anything `claude` printed to
   stdout are text a model or a tool wrote, so a prompt injection could make a line of it read `INFO
-  llm provider=… cost=…`, byte for byte a counted line at the head's position (basecradle#868,
+  llm end provider=… cost=…`, byte for byte a counted line at the head's position (basecradle#868,
   basecradle-noc#1518). Every line of it is written as the contract's prose led by `> `, which no
   head can stand behind, cut at each record break (a newline, a NUL, a CRLF as one, and the rest
   `claude_stream.RECORD_BREAKS` names) and into 8000-character pieces, so journald's 48K `LineMax`
   never starts a record without the lead. `wake-runner`'s `jq` fallback writes the reply by the same
   rule, and a test holds its output to the translator's, line for line. `claude`'s own stderr still reaches the journal raw.
 - **The record.** These lines are a builder's only record of its calls (basecradle#789, #486), each
-  under the contract's bare head, so every NOC column reads them as it reads a harness agent's. A
-  call's `llm` line carries the price of its tokens, and a server-side tool's fee rides its own
-  `tool … executor=server` line beside it: a wake's `llm` and `tool` dollars together are Claude
-  Code's stated total.
+  under the contract's head, so every NOC column reads them as it reads a harness agent's. A call's
+  `llm end` line carries the price of its tokens, and a server-side tool's fee rides its own `tool
+  end … executor=server` line beside it: a wake's `llm end` and `tool end` dollars together are
+  Claude Code's stated total. A start carries nothing to count.
 - **Price.** Each call is priced from Anthropic's published rates (`anthropic_rates.py`,
   `cost_basis=computed`), and the sum is checked per model against Claude Code's own `costUSD` at the
   end: a mismatch on the same tokens is a WARNING that the table is stale, and so is a closing line
@@ -243,7 +249,7 @@ that module's docstring.
 - **A subagent's calls, from its transcript.** The stream names a subagent's calls without their
   final usage, so at the close the translator reads the transcripts the builder's own `claude` wrote,
   `<home>/projects/<project>/<session id>/subagents/agent-*.jsonl` (`<home>` is `$CLAUDE_CONFIG_DIR`,
-  else `$HOME/.claude`; the session id is `system/init`'s), and writes one real `llm` line per API
+  else `$HOME/.claude`; the session id is `system/init`'s), and writes one real `llm end` line per API
   response, read from its finished entry, never summed. On a run that ended with its final `result`, it waits
   at most 2 s (`TRANSCRIPT_WAIT`) for a record still landing; `claude` has exited by then, so the
   wake never waits, and a stopped run's files are read once, as they are. In a run that ended, a
@@ -254,14 +260,14 @@ that module's docstring.
 - **The closing line, for what no call itemizes.** Claude Code's helper calls (the model a WebSearch
   runs on) never appear one by one, in the stream or on disk. So, per model, whatever the run's own
   stated total (the last `result`'s `modelUsage`; a run with background subagents writes several
-  `result`s, each cumulative) still exceeds becomes one `llm … purpose=helper` line with the
+  `result`s, each cumulative) still exceeds becomes one `llm end … purpose=helper` line with the
   remainder's tokens and `cost` = the stated `costUSD` less the dollars itemized, so a wake's lines add
   up to Claude Code's stated total by construction. It carries no `kind`, `duration` or
   `generation_id`, as the contract writes a builder's auxiliary call, so it is counted as one call;
   a prose line beside it says it is a remainder. A stated total below what was itemized writes no
   line, only a WARNING. A run that did not end on its final `result` (a stop, which can land
   between a background run's results, or a crash) has no stated total and no closing line, and
-  its end says so in a WARNING. A call a stop or a crash cut short has no line.
+  its end says so in a WARNING. A subagent call a stop or a crash cut short has no line.
 - **A stream it does not understand.** Never silent. A stream event that matches no open call, a
   `message_start` with no message id, a tool result with no tool use, a call still open at the
   `result`, or a main-thread message that came with no stream events is counted, and the end of the
@@ -273,7 +279,12 @@ that module's docstring.
 - **A stop.** Unchanged for `claude`: `runuser` relays its TERM, gives it 2 s, SIGKILLs it, and only
   then re-raises, so the router reads the stop off `sudo`'s exit with `claude` already gone. The
   translator, beneath `claude`, gets `stop-wake`'s own TERM, records it, and reads on until `claude`
-  has exited, so every line up to the stop lands, and it says the stream ended after a SIGTERM.
+  has exited, so every line up to the stop lands, then ends each main-thread call still in flight
+  `outcome=failed reason=stopped` and each tool use still open `outcome=error reason=stopped`, at
+  WARNING with no tokens or cost, and says the stream ended after a SIGTERM. A stream that ends
+  with neither a result nor a signal is a crash, and its starts stay open: that is what an open
+  start means. A start still open when the run answered, a stream the translator could not place,
+  is ended `reason=invalid_response`, never left reading as running.
 - **A leftover.** The stream ends at EOF, and something `claude` started could hold its stdout past
   it. So the translator is handed `claude`'s pid: once `claude` is gone and the pipe has been quiet
   for a second, the stream is over. The wake itself never waits on the pipe.

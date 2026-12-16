@@ -13,63 +13,91 @@ The lines are the contract's (basecradle-harness ``docs/telemetry.md``), rendere
 one renderer, :func:`basecradle_router.logfmt.log_fields`, and the final reply is written as prose
 exactly where the reply went before, each line led by ``> ``.
 
+**A start and an end** (basecradle-harness issue #1102, the contract's "Starts and Ends"). A
+model-call attempt and a tool use each write an ``llm start`` or ``tool start`` when the stream
+shows the work begin, and the ``llm end`` or ``tool end`` they always wrote when it shows the work
+end, both with the same ``call=``: a short decimal token, one counter per wake, minted in one place
+(:meth:`Translator._new_call`). An end the stream shows no beginning for stands alone, with a
+``call=`` of its own. A start never says what the work was asked to do: it carries the provider,
+purpose and model, or the tool's name and executor, and nothing a model or a tool wrote. Every
+start has exactly one end, except in a run that dies with neither a ``result`` nor a signal (a
+crash): there its starts stay open, which is what an open start means.
+
 What the stream carries, and what the translator writes from it (the reading behind each rule is
 the stream captured for #481, Claude Code 2.1.325):
 
-- **``llm``, one line per model call.** A main-thread call opens with ``stream_event``
-  ``message_start`` and closes with ``message_stop``; its final usage is on ``message_delta`` only
-  (each ``assistant`` line carries the ``message_start`` snapshot, whose ``output_tokens`` is a
-  placeholder), which is why the third flag is required. The line is written at ``message_stop``,
-  priced by :mod:`basecradle_router.anthropic_rates` (``cost_basis=computed``), because the stream
-  states a price only per model at ``result``, and a wake that dies first must still leave its
-  calls. Its ``duration`` runs from the ``system/status requesting`` line that began the call (so a
-  retried call's whole wait) to its ``message_stop``, by this translator's clock.
-- **``llm … outcome=retrying``** for each ``system/api_retry``, and **``outcome=failed``** for the
-  synthetic ``assistant`` line Claude Code writes when a call ends with no answer. Both name the
-  fault by the contract's Fault Slugs table.
+- **``llm end``, one line per model-call attempt.** A main-thread call opens with
+  ``stream_event`` ``message_start`` and closes with ``message_stop``; its final usage is on
+  ``message_delta`` only (each ``assistant`` line carries the ``message_start`` snapshot, whose
+  ``output_tokens`` is a placeholder), which is why the third flag is required. The line is
+  written at ``message_stop``, priced by :mod:`basecradle_router.anthropic_rates`
+  (``cost_basis=computed``), because the stream states a price only per model at ``result``, and a
+  wake that dies first must still leave its calls. Its ``duration`` runs from the ``system/status
+  requesting`` line that began the call (so a retried call's whole wait) to its ``message_stop``,
+  by this translator's clock.
+- **``llm start``** is written at that ``system/status requesting`` line, the moment the call's
+  ``duration`` already runs from, or at ``message_start`` for a call no such line came before. It
+  names the model the run asked for (``system/init``'s); the end names the one that answered. A
+  second ``requesting`` while a request is still out continues that attempt: nothing ended it.
+- **``llm end … outcome=retrying``** for each ``system/api_retry``, which ends the attempt in
+  flight, and **``outcome=failed``** for the synthetic ``assistant`` line Claude Code writes when a
+  call ends with no answer, which ends it too. Both name the fault by the contract's Fault Slugs
+  table. The stream says when an attempt failed and writes nothing when the next one goes out, so
+  the next attempt's ``llm start``, with a new ``call=``, is written directly after the
+  ``retrying`` end: every attempt has its pair, and a call waiting to be retried reads as running.
+  The final end's ``duration`` is still the whole wait, from the first ``requesting``.
 - **A subagent's calls** arrive as ``assistant`` lines with ``parent_tool_use_id`` set and no
   ``stream_event``\\ s, so the stream never states their final usage. Claude Code writes each
   subagent's transcript to the builder's own disk, ``<claude home>/projects/<project>/<session
   id>/subagents/agent-<id>.jsonl``, with each call's finished usage and the same ``req_…`` the
   stream names, so at the close of the run the translator reads those files and writes one real
-  ``llm`` line per distinct API response (:func:`read_subagent_transcripts`). A response that is
-  several entries (one per content block) is grouped by its message id and read from its finished
-  entry, the one with a stop reason, never summed. In a run that ended, a call with no finished
-  record still gets its line, with no token fields and ``cost_gap=not_reported``, and the gap is
-  said in a WARNING.
+  ``llm end`` line per distinct API response (:func:`read_subagent_transcripts`). A response that
+  is several entries (one per content block) is grouped by its message id and read from its
+  finished entry, the one with a stop reason, never summed. In a run that ended, a call with no
+  finished record still gets its line, with no token fields and ``cost_gap=not_reported``, and the
+  gap is said in a WARNING. Nothing in the stream says when a subagent's call began, so each of
+  these ends stands alone, and so does a subagent's failed call.
 - **Claude Code's helper calls** (the model a WebSearch runs on, say) never appear one by one,
   in the stream or on disk. So at the end, for each model, whatever Claude Code's own stated total
   for the run (the last ``result``'s ``modelUsage``) still exceeds what was itemized becomes one
-  ``llm … purpose=helper`` line with the remainder's tokens and ``cost`` = the stated
+  ``llm end … purpose=helper`` line with the remainder's tokens and ``cost`` = the stated
   ``costUSD`` less the dollars itemized, so the wake's lines add up to the stated total by
   construction (the capital's ruling on #481). It carries no ``kind``, ``duration`` or
-  ``generation_id``, as the contract writes a builder's auxiliary call, and a prose line beside it
-  says it is a remainder, not one call. A stated total below what was itemized writes no line,
-  only a WARNING, because something would be counted twice.
+  ``generation_id``, as the contract writes a builder's auxiliary call, it stands alone, and a
+  prose line beside it says it is a remainder, not one call. A stated total below what was
+  itemized writes no line, only a WARNING, because something would be counted twice.
 - **A run can write several ``result`` lines.** With background subagents, Claude Code answers
   once per turn they wake (``result_index`` 0, 1, …), each with the run's cumulative
   ``modelUsage``. Each reply is written as it arrives; the closing lines are computed once, at the
   end of the stream, from the last, and the turn count is the sum of every ``result``'s own.
-- **``tool``, one line per tool use**, joining a ``tool_use`` block to its ``tool_result``. The
-  stream's only verdict is ``is_error``, so a non-zero shell exit is ``outcome=error`` (the contract
-  calls one ``ok``; the stream states no exit code but in text, and a verdict is never read off
-  text). A refusal is structural (``permission_decision.decision=reject``): ``reason=withheld``.
-- **A call cut short** (a stop or a crash before ``message_stop``, or a subagent call with no
-  finished record in a run that did not end) has no word in the contract, so it gets no ``llm``
-  line. A run that did not end on its final ``result`` (a stop, which can land between a
-  background run's results, or a crash) has no stated total, so it gets no closing line either;
-  every finished subagent call its transcripts hold is still written, and a WARNING says what is
-  missing.
+- **``tool start`` and ``tool end``, a pair per tool use**, the start at its ``tool_use`` block (a
+  subagent's included) and the end at its ``tool_result``. The stream's only verdict is
+  ``is_error``, so a non-zero shell exit is ``outcome=error`` (the contract calls one ``ok``; the
+  stream states no exit code but in text, and a verdict is never read off text). The stream shows
+  the block before the permission decision, so a refused use has a start too, and its end is
+  ``reason=withheld`` (``permission_decision.decision=reject``, structural). A tool the vendor ran
+  inside a call (``executor=server``) has an end that stands alone, beside its call's.
+- **A stop.** On a signal, each main-thread call still in flight is ended ``outcome=failed
+  reason=stopped`` and each tool use still open ``outcome=error reason=stopped``, at WARNING, with
+  no tokens and no cost, as the harness writes them. A subagent call a stop cuts short (no
+  finished record) has no start and no line. A run that did not end on its final ``result`` (a
+  stop, which can land between a background run's results, or a crash) has no stated total, so it
+  gets no closing line either; every finished subagent call its transcripts hold is still written,
+  and a WARNING says what is missing.
+- **A start still open when the run answered** (a stream the translator could not place, counted
+  in the "could not place" WARNING) is ended ``outcome=failed reason=invalid_response``, or a tool
+  use ``outcome=error reason=invalid_response``: the translator could not read how it ended, so it
+  says so, with no duration, no tokens and no cost, and never leaves it reading as running.
 
 **These lines are a builder's record** (basecradle/basecradle#789, basecradle-router#486). Each
-fact is written once, under the contract's bare head: a call's ``llm`` line carries the price of
-its tokens, and a server-side tool's fee rides its own ``tool … executor=server`` line beside it,
-so a wake's ``llm`` and ``tool`` dollars together are Claude Code's stated total.
+fact is written once, under the contract's head: a call's ``llm end`` line carries the price of
+its tokens, and a server-side tool's fee rides its own ``tool end … executor=server`` line beside
+it, so a wake's ``llm end`` and ``tool end`` dollars together are Claude Code's stated total.
 
 **Model-written text never stands where a head does** (basecradle/basecradle#868, routed in
 basecradle-noc#1518). The reply, the run's ``errors`` and whatever ``claude`` printed to stdout are
 text a model or a tool wrote, which a prompt injection can steer: a reply line reading ``INFO llm
-provider=… cost=…`` would be byte for byte a real line at the head's position, where the NOC
+end provider=… cost=…`` would be byte for byte a real line at the head's position, where the NOC
 counts calls and dollars. So every line of such text is written as the contract's prose with a
 lead no head can stand behind, ``> `` (:func:`quoted`): a record that begins with it never matches
 the NOC's ``HEAD_POSITION``, which needs a severity at the record's start. It is cut at every
@@ -93,13 +121,14 @@ the translator die anyway.
 
 from __future__ import annotations
 
+import itertools
 import json
 import math
 import os
 import re
 import time
 from collections import Counter
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -110,10 +139,21 @@ from basecradle_router.logfmt import RECORD_BREAKS, bounded, log_fields
 #: The vendor that bills every call a Claude Code builder makes.
 PROVIDER = "anthropic"
 
-#: The contract's heads this translator writes (basecradle-harness ``docs/telemetry.md``).
-LLM_HEAD = "llm"
+#: The contract's heads this translator writes (basecradle-harness ``docs/telemetry.md``): a start
+#: and an end for each model-call attempt and each tool use, and the once-per-gap unpriced note.
+LLM_START = "llm start"
+LLM_END = "llm end"
+TOOL_START = "tool start"
+TOOL_END = "tool end"
 UNPRICED_HEAD = "cost unpriced"
-TOOL_HEAD = "tool"
+
+#: The ``reason`` on an end written because the wake was stopped while the work was in flight: the
+#: work was cut off, not judged (the contract's word, as the harness writes it).
+STOPPED = "stopped"
+
+#: The ``reason`` on an end written for a start still open when the run answered: the stream ended
+#: the work somewhere the translator could not read, so the end says it could not be read.
+UNREAD = "invalid_response"
 
 #: The Claude Code versions whose stream shapes this translator reads: 2.1.325, from the streams
 #: captured for #481, and 2.1.286, the box's, whose one difference (a stream event names its
@@ -520,6 +560,8 @@ def _iteration_writes(usage: Mapping[str, Any]) -> dict[str, Any]:
 class _Call:
     """A main-thread model call between its ``message_start`` and its ``message_stop``."""
 
+    #: The attempt's ``call=``, from its ``llm start``.
+    call: str
     model: str
     started: float
     start_usage: Mapping[str, Any]
@@ -530,7 +572,12 @@ class _Call:
 
 @dataclass(slots=True)
 class _ToolUse:
+    """A tool use between its ``tool_use`` block and its ``tool_result``."""
+
+    #: The use's ``call=``, from its ``tool start``.
+    call: str
     name: str
+    executor: str
     at: datetime | None
     arrived: float
 
@@ -615,6 +662,11 @@ class Translator:
     #: after it. A run stopped after an intermediate ``result`` (background subagents still
     #: working) has one, and its total is not the run's.
     ended: bool = False
+    #: The one counter every ``call=`` of this wake is minted from (:meth:`_new_call`).
+    _call_ids: Iterator[int] = field(default_factory=lambda: itertools.count(1))
+    #: The ``call=`` of the main-thread attempt whose request is out and whose ``message_start``
+    #: has not come: started at ``system/status requesting``, or right after a retry.
+    _pending: str | None = None
     _calls: dict[str, _Call] = field(default_factory=dict)
     _request_ids: dict[str, str] = field(default_factory=dict)
     _requested_at: float | None = None
@@ -680,13 +732,13 @@ class Translator:
         """The stream has ended. Say what could not be read or placed, and how it ended.
 
         ``stopped_by`` is the signal the translator received while reading (``TERM`` from a stop),
-        or ``None``. In order: the run's turn count; a line per subagent call, from its transcript;
+        or ``None``. In order: on a stop, the end of each call and tool use still in flight,
+        ``reason=stopped``; the run's turn count; a line per subagent call, from its transcript;
         and, from the last ``result``, a closing line per model for what the stated total still
-        exceeds. Whatever was in flight writes no contract line: a call cut short has no word in
-        the contract, and the wake's own record is the router's ``stage=wake`` line. But a call or
-        a tool use still open after a ``result``, a main-thread message that arrived with no stream
-        events, or a transcript that could not be read, is something the translator did not
-        understand, and that is said loudly. Never raises.
+        exceeds. A crash (no final ``result``, no signal) leaves its starts open. A call or a tool
+        use still open after a ``result`` is ended ``reason=invalid_response``, and that, a
+        main-thread message that arrived with no stream events, or a transcript that could not be
+        read, is something the translator did not understand, said loudly. Never raises.
         """
         try:
             self._close(stopped_by)
@@ -697,11 +749,14 @@ class Translator:
             )
 
     def _close(self, stopped_by: str | None) -> None:
+        calls_in_flight = (self._pending is not None) + len(self._calls)
+        tools_in_flight = len(self._tools)
         if stopped_by:
             # A stop can land between a background run's results, after one that was not the
             # last; nothing in the stream tells the two apart, so a stopped run is never closed
             # on a total, and the stop is always said.
             self.ended = False
+            self._end_in_flight(STOPPED)
         if self.result_seen:
             count = str(self._turns) if self._turns is not None else "an unstated number of"
             why = f" ({self._ending})" if self._ending else ""
@@ -719,10 +774,11 @@ class Translator:
                 "Claude Code's stream; their model calls or tool uses have no line."
             )
         if self.ended:
-            if self._calls:
-                self.unplaced["model call(s) still open at the result"] += len(self._calls)
-            if self._tools:
-                self.unplaced["tool use(s) never answered by the result"] += len(self._tools)
+            if calls_in_flight:
+                self.unplaced["model call(s) still open at the result"] += calls_in_flight
+            if tools_in_flight:
+                self.unplaced["tool use(s) never answered by the result"] += tools_in_flight
+            self._end_in_flight(UNREAD)
         if self._request_ids:
             self.unplaced["main-thread message(s) that came with no stream events"] += len(
                 self._request_ids
@@ -732,7 +788,8 @@ class Translator:
             known = " and ".join(KNOWN_VERSIONS)
             self.write(
                 f"WARNING The stream translator could not place what {wrote} wrote: {found}. The"
-                " model calls and tool uses involved have no lines, so this wake's telemetry is"
+                " model calls and tool uses involved have no lines, or an end that says only that"
+                " it could not be read (invalid_response), so this wake's telemetry is"
                 f" incomplete. The shapes it reads are Claude Code {known}'s."
             )
         if self.unread_transcripts:
@@ -758,13 +815,61 @@ class Translator:
             if stopped_by
             else ("without a final result" if self.result_seen else "without a result")
         )
+        fate = "are ended above as stopped" if stopped_by else "have a start and no end"
         self.write(
-            f"WARNING Claude Code's stream ended {how}: "
-            f"{len(self._calls) + self._cut_short} model call(s) and "
-            f"{len(self._tools)} tool use(s) in flight have no line, and with no final result"
-            " there is no stated total, so no closing line: a call neither the stream nor the"
-            " transcripts itemize, such as a helper model's, has no line."
+            f"WARNING Claude Code's stream ended {how}: {calls_in_flight} model call(s) and"
+            f" {tools_in_flight} tool use(s) in flight {fate}, {self._cut_short} subagent"
+            " call(s) cut short have no line, and with no final result there is no stated total,"
+            " so no closing line: a call neither the stream nor the transcripts itemize, such as"
+            " a helper model's, has no line."
         )
+
+    def _end_in_flight(self, reason: str) -> None:
+        """End every main-thread attempt and tool use still open, at WARNING, ``reason`` saying why.
+
+        ``stopped``: the wake was stopped while the work was in flight, so each end carries the
+        time it had run (a call's from its first ``requesting``, its whole wait), and nothing it
+        billed, which the stream never stated. ``invalid_response``: the run answered with the work
+        still open, so the stream ended it somewhere the translator could not read, and the end
+        says only that, with no duration it cannot know.
+        """
+        stopped = reason == STOPPED
+        now = self.clock()
+        if self._pending is not None:
+            self._llm(
+                "WARNING",
+                self._pending,
+                purpose="main",
+                model=self.model,
+                duration=seconds(now - self._requested_at)
+                if stopped and self._requested_at is not None
+                else None,
+                outcome="failed",
+                reason=reason,
+            )
+            self._pending = None
+        for call in self._calls.values():
+            self._llm(
+                "WARNING",
+                call.call,
+                purpose="main",
+                model=call.model,
+                duration=seconds(now - call.started) if stopped else None,
+                outcome="failed",
+                reason=reason,
+            )
+        self._calls.clear()
+        for use in self._tools.values():
+            self._tool(
+                "WARNING",
+                use.call,
+                name=use.name,
+                executor=use.executor,
+                duration=seconds(now - use.arrived) if stopped else None,
+                outcome="error",
+                reason=reason,
+            )
+        self._tools.clear()
 
     # --- dispatch ------------------------------------------------------------------------------
 
@@ -808,9 +913,13 @@ class Translator:
             if isinstance(session, str) and _SESSION.fullmatch(session):
                 self.session = session
         elif subtype == "status" and event.get("status") == "requesting":
+            if event.get("parent_tool_use_id") is not None:
+                return  # a subagent's request: never the main thread's attempt
             self._requested_at = now
             self._retries = 0
             self._no_response = False
+            if self._pending is None:  # a second `requesting` continues the attempt still out
+                self._pending = self._llm_start(self.model)
         elif subtype == "api_retry":
             self._retry(event)
 
@@ -841,9 +950,14 @@ class Translator:
                 started = now - (ttft or 0) / 1000
             usage = message.get("usage")
             model = message.get("model")
+            answered = model if isinstance(model, str) and model else None
+            # The attempt `requesting` started, or, with no such line before it, one started here.
+            call = self._pending or self._llm_start(self.model or answered)
+            self._pending = None
             self._main_ids.add(message_id)
             self._calls[message_id] = _Call(
-                model=model if isinstance(model, str) and model else (self.model or ""),
+                call=call,
+                model=answered or (self.model or ""),
                 started=started,
                 start_usage=usage if isinstance(usage, Mapping) else {},
             )
@@ -885,9 +999,10 @@ class Translator:
                     and block.get("type") == "tool_use"
                     and isinstance(block.get("id"), str)
                     and isinstance(block.get("name"), str)
+                    and block["id"] not in self._tools  # one start per use, however often named
                 ):
-                    self._tools[block["id"]] = _ToolUse(
-                        name=block["name"], at=_when(event.get("timestamp")), arrived=now
+                    self._tools[block["id"]] = self._tool_start(
+                        block["name"], _when(event.get("timestamp")), now
                     )
         if not isinstance(message_id, str):
             return
@@ -957,8 +1072,47 @@ class Translator:
         for line in quoted(text):
             self.write(line)
 
-    def _llm(self, level: str, **fields: object) -> None:
-        self.write(f"{level} {LLM_HEAD} " + log_fields(provider=PROVIDER, **fields))
+    def _new_call(self) -> str:
+        """A fresh ``call=``: the one place one is minted, from the wake's one counter."""
+        return str(next(self._call_ids))
+
+    def _llm_start(self, model: str | None) -> str:
+        """A main-thread attempt's ``llm start``; returns its ``call=``.
+
+        It is handed the model and nothing else, so it can never carry what the call was asked.
+        """
+        call = self._new_call()
+        self.write(
+            f"INFO {LLM_START} "
+            + log_fields(provider=PROVIDER, purpose="main", model=model, call=call)
+        )
+        return call
+
+    def _llm(self, level: str, call: str, **fields: object) -> None:
+        """An ``llm end``: ``call`` goes after every other field and before ``generation_id``."""
+        generation_id = fields.pop("generation_id", None)
+        self.write(
+            f"{level} {LLM_END} "
+            + log_fields(provider=PROVIDER, **fields, call=call, generation_id=generation_id)
+        )
+
+    def _tool_start(self, name: str, at: datetime | None, now: float) -> _ToolUse:
+        """A tool use's ``tool start``, and the open use its end will close.
+
+        It is handed the tool's name and nothing else of the block, so it can never carry the
+        use's input: no command, path, query or prompt.
+        """
+        executor = "mcp" if name.startswith("mcp__") else "harness"
+        call = self._new_call()
+        self.write(f"INFO {TOOL_START} " + log_fields(name=name, executor=executor, call=call))
+        return _ToolUse(call=call, name=name, executor=executor, at=at, arrived=now)
+
+    def _tool(self, level: str, call: str, **fields: object) -> None:
+        """A ``tool end``: ``call`` goes after every other field and before ``generation_id``."""
+        generation_id = fields.pop("generation_id", None)
+        self.write(
+            f"{level} {TOOL_END} " + log_fields(**fields, call=call, generation_id=generation_id)
+        )
 
     def _call_ended(self, call: _Call, now: float) -> None:
         raw = (
@@ -970,6 +1124,7 @@ class Translator:
             call.model,
             raw,
             call.request_id,
+            call=call.call,
             duration=seconds(now - call.started),
             refused=call.stop_reason == "refusal",
         )
@@ -980,14 +1135,17 @@ class Translator:
         raw: Mapping[str, Any] | None,
         request_id: str | None,
         *,
+        call: str | None = None,
         duration: str | None = None,
         refused: bool = False,
     ) -> None:
-        """One call's ``llm`` line from its final usage, or with no figures when there is none.
+        """One call's ``llm end`` from its final usage, or with no figures when there is none.
 
         The one writer of a billed call's line, a main-thread call's from its stream events and a
-        subagent's from its transcript, so the two can never be priced or shaped apart.
+        subagent's from its transcript, so the two can never be priced or shaped apart. ``call`` is
+        the attempt's, from its start; with none (a subagent's call), the end stands alone.
         """
+        call = call or self._new_call()
         ledger = self._ledger_for(model)
         ledger.calls += 1
         usage = rates.usage_of(raw) if raw is not None else None
@@ -997,6 +1155,7 @@ class Translator:
             self._unpriced(model, "tokens", rates.NOT_REPORTED)
             self._llm(
                 "INFO",
+                call,
                 purpose="main",
                 model=model,
                 duration=duration,
@@ -1038,6 +1197,7 @@ class Translator:
             self._geo_priced = True
         self._llm(
             "WARNING" if refused else "INFO",
+            call,
             purpose="main",
             residency=geo if isinstance(geo, str) and geo else None,
             model=model,
@@ -1052,7 +1212,10 @@ class Translator:
         self._server_tools(model, raw, request_id)
 
     def _server_tools(self, model: str, usage: Mapping[str, Any], request_id: str | None) -> None:
-        """One ``tool executor=server`` line per server-side tool the call used, after its call.
+        """One ``tool end executor=server`` line per server-side tool the call used, after its call.
+
+        Nothing in the stream says when the vendor ran it, so each stands alone, with its own
+        ``call=``.
 
         The per-search fee joins the model's ledger, because Claude Code's ``costUSD`` for the
         model includes it: left out, every wake that searched would read as a stale rate.
@@ -1069,66 +1232,100 @@ class Translator:
                 self._ledger_for(model).unpriced += 1
             else:
                 self._ledger_for(model).cost += price.cost
-            self.write(
-                f"INFO {TOOL_HEAD} "
-                + log_fields(
-                    name="web_search",
-                    executor="server",
-                    provider=PROVIDER,
-                    kind="search.web",
-                    count=searches,
-                    outcome="ok",
-                    cost=money(price.cost) if price.cost is not None else None,
-                    cost_basis="computed" if price.cost is not None else None,
-                    cost_gap=price.gap,
-                    generation_id=request_id,
-                )
+            self._tool(
+                "INFO",
+                self._new_call(),
+                name="web_search",
+                executor="server",
+                provider=PROVIDER,
+                kind="search.web",
+                count=searches,
+                outcome="ok",
+                cost=money(price.cost) if price.cost is not None else None,
+                cost_basis="computed" if price.cost is not None else None,
+                cost_gap=price.gap,
+                generation_id=request_id,
             )
         fetches = rates.count(block.get("web_fetch_requests")) or 0
         if fetches:
             # Web fetch carries "no additional charges beyond standard token costs".
-            self.write(
-                f"INFO {TOOL_HEAD} "
-                + log_fields(
-                    name="web_fetch",
-                    executor="server",
-                    provider=PROVIDER,
-                    count=fetches,
-                    outcome="ok",
-                    generation_id=request_id,
-                )
+            self._tool(
+                "INFO",
+                self._new_call(),
+                name="web_fetch",
+                executor="server",
+                provider=PROVIDER,
+                count=fetches,
+                outcome="ok",
+                generation_id=request_id,
             )
 
+    def _take_attempt(self) -> str | None:
+        """The ``call=`` of the main-thread attempt a failure ends, no longer open.
+
+        The request still out (``requesting`` and no ``message_start`` yet), else the call that
+        began streaming last: the synthetic ``assistant`` line names the main thread itself
+        (``parent_tool_use_id`` null). ``None`` when nothing is in flight: the end stands alone.
+        """
+        if self._pending is not None:
+            call, self._pending = self._pending, None
+            return call
+        if self._calls:
+            return self._calls.pop(next(reversed(self._calls))).call
+        return None
+
     def _retry(self, event: Mapping[str, Any]) -> None:
+        """An ``api_retry``: the attempt in flight ends ``retrying``, and the next one starts.
+
+        The stream says when an attempt failed and writes nothing when the next one goes out, so
+        the next ``llm start`` is written directly after this end, with a new ``call=``: a call
+        waiting to be retried reads as running.
+
+        The attempt it ends is the request still out, never a call already streaming: a retry
+        line names no thread, and in every stream read for #481 the main thread's retries come
+        between its ``requesting`` and its ``message_start``. With no request out, the end stands
+        alone and starts nothing, so a retry from anywhere else can never close the main thread's
+        call or leave a start behind. One that names a subagent (``parent_tool_use_id``) stands
+        alone and touches nothing of the main thread's.
+        """
         attempt = rates.count(event.get("attempt"))
         max_retries = rates.count(event.get("max_retries"))
-        self._retries += 1
-        self._max_retries = max_retries
-        self._no_response = isinstance(event.get("no_response"), Mapping)
+        no_response = isinstance(event.get("no_response"), Mapping)
         delay = event.get("retry_delay_ms")
+        pending = None
+        if event.get("parent_tool_use_id") is None:
+            self._retries += 1
+            self._max_retries = max_retries
+            self._no_response = no_response
+            pending, self._pending = self._pending, None
         self._llm(
             "WARNING",
+            pending or self._new_call(),
             purpose="main",
             model=self.model,
             outcome="retrying",
             attempt=f"{attempt}/{max_retries + 1}"
             if attempt is not None and max_retries is not None
             else None,
-            reason=fault_slug(event.get("error_status"), no_response=self._no_response),
+            reason=fault_slug(event.get("error_status"), no_response=no_response),
             next_in=seconds(delay / 1000)
             if isinstance(delay, (int, float))
             and not isinstance(delay, bool)
             and math.isfinite(delay)
             else None,
         )
+        if pending is not None:
+            self._pending = self._llm_start(self.model)
 
     def _call_failed(
         self, event: Mapping[str, Any], message: Mapping[str, Any], now: float
     ) -> None:
         if event.get("parent_tool_use_id") is not None:
-            # A subagent's call failed: its own line, and the main thread's call state untouched.
+            # A subagent's call failed: its own line, standing alone (nothing in the stream says
+            # when it began), and the main thread's call state untouched.
             self._llm(
                 "WARNING",
+                self._new_call(),
                 purpose="main",
                 model=self.model,
                 outcome="failed",
@@ -1138,8 +1335,11 @@ class Translator:
             )
             return
         attempts = self._retries + 1
+        # The attempt the failure ended, if it had begun streaming, is closed by this line: no
+        # later event can close it again as a success.
         self._llm(
             "WARNING",
+            self._take_attempt() or self._new_call(),
             purpose="main",
             model=self.model,
             duration=seconds(now - self._requested_at) if self._requested_at is not None else None,
@@ -1154,9 +1354,6 @@ class Translator:
         self._requested_at = None
         self._retries = 0
         self._no_response = False
-        # The call the failure ended, if it had begun streaming: it is accounted for by the line
-        # above, so it is closed, and no later event can close it again as a success.
-        self._calls.clear()
 
     def _read_transcripts(self) -> Transcripts:
         """The session's transcripts, re-read until every named call is finished or time is up.
@@ -1193,7 +1390,7 @@ class Translator:
         return call is None or (call.usage is None and call.unread is None)
 
     def _close_subagents(self) -> None:
-        """One ``llm`` line per subagent call: from its transcript, or with no figures."""
+        """One ``llm end`` per subagent call, alone: from its transcript, or with no figures."""
         found = self._read_transcripts()
         self.unread_transcripts.update(found.problems)
         self._transcript_versions.update(found.versions)
@@ -1247,27 +1444,25 @@ class Translator:
             took = (at - use.at).total_seconds()
         else:
             took = now - use.arrived
-        executor = "mcp" if use.name.startswith("mcp__") else "harness"
         if decision == "reject":
             outcome, reason = "error", "withheld"
         elif block.get("is_error") is True:
             outcome, reason = "error", "tool_error"
         else:
             outcome, reason = "ok", None
-        self.write(
-            f"INFO {TOOL_HEAD} "
-            + log_fields(
-                name=use.name,
-                executor=executor,
-                duration=seconds(took),
-                outcome=outcome,
-                reason=reason,
-            )
+        self._tool(
+            "INFO",
+            use.call,
+            name=use.name,
+            executor=use.executor,
+            duration=seconds(took),
+            outcome=outcome,
+            reason=reason,
         )
         if reason == "tool_error":
             error = bounded(_text(block.get("content")))
             if error:
-                self.write(f"WARNING {TOOL_HEAD} " + log_fields(name=use.name, error=error))
+                self._tool("WARNING", use.call, name=use.name, error=error)
 
     # --- the end -------------------------------------------------------------------------------
 
@@ -1416,6 +1611,7 @@ class Translator:
         )
         self._llm(
             "INFO",
+            self._new_call(),  # a remainder, not one call: nothing began it, so it stands alone
             purpose="helper",
             model=key,
             tokens_in=left.prompt,

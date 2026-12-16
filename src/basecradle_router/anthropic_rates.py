@@ -2,7 +2,7 @@
 
 Claude Code's stream states each call's token usage and **no price**; it states a price only per
 model, in its final ``result`` (``modelUsage.costUSD``). A wake that dies before ``result`` would
-therefore leave its ``llm`` lines unpriced, so the translator
+therefore leave its ``llm end`` lines unpriced, so the translator
 (:mod:`basecradle_router.claude_stream`, this table's one reader) prices each call the moment it
 ends, from this table, and tags the figure ``cost_basis=computed`` (basecradle-router#481). At
 ``result`` it checks its own sum per model against the figure Claude Code states, so a stale row is

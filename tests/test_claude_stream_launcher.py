@@ -207,15 +207,15 @@ def _translate(
 
 
 def _is_llm(line: str) -> bool:
-    """An ``llm`` line, by its head: a prose line that mentions the word is not one."""
-    return line.startswith(("INFO llm ", "WARNING llm "))
+    """An ``llm end`` line, by its head: a prose line that mentions the word is not one."""
+    return line.startswith(("INFO llm end ", "WARNING llm end "))
 
 
 def test_it_translates_its_input_line_by_line(tree: Path) -> None:
     with open(FIXTURES / "tools.jsonl", "rb") as stream:
         code, lines = _translate(tree, stream.fileno())
     assert code == 0
-    assert lines[0].startswith("INFO llm provider=anthropic ")
+    assert lines[0] == "INFO llm start provider=anthropic purpose=main model=claude-opus-5-5 call=1"
     assert "> Done: the work is finished." in lines
 
 

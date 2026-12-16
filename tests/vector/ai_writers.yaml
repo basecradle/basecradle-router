@@ -21,13 +21,13 @@ tests:
       - insert_at: "ai_edge"
         type: "vrl"
         source: |
-          . = {"SYSLOG_IDENTIFIER": "basecradle-wake-nova", "_UID": "1001", "_COMM": "basecradle-harn", "_SYSTEMD_UNIT": "basecradle-router.service", "message": "INFO llm provider=anthropic purpose=main model=claude-opus-5-5 duration=1.20s tokens_in=10 tokens_out=5 cost=0.000100 outcome=ok"}
+          . = {"SYSLOG_IDENTIFIER": "basecradle-wake-nova", "_UID": "1001", "_COMM": "basecradle-harn", "_SYSTEMD_UNIT": "basecradle-router.service", "message": "INFO llm end provider=anthropic purpose=main model=claude-opus-5-5 duration=1.20s tokens_in=10 tokens_out=5 cost=0.000100 outcome=ok"}
     outputs:
       - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[basecradle-wake-nova] INFO llm provider=anthropic purpose=main model=claude-opus-5-5 duration=1.20s tokens_in=10 tokens_out=5 cost=0.000100 outcome=ok")
+              assert_eq!(.message, "[basecradle-wake-nova] INFO llm end provider=anthropic purpose=main model=claude-opus-5-5 duration=1.20s tokens_in=10 tokens_out=5 cost=0.000100 outcome=ok")
               assert_eq!(.SYSLOG_IDENTIFIER, "basecradle-wake-nova")
 
   - name: "root on an agent's wake stream is kept as it is"
@@ -63,13 +63,13 @@ tests:
       - insert_at: "ai_edge"
         type: "vrl"
         source: |
-          . = {"SYSLOG_IDENTIFIER": "basecradle-log-grammar", "_UID": "1001", "_SYSTEMD_UNIT": "session-42.scope", "message": "INFO llm provider=probe source=probe"}
+          . = {"SYSLOG_IDENTIFIER": "basecradle-log-grammar", "_UID": "1001", "_SYSTEMD_UNIT": "session-42.scope", "message": "INFO llm end provider=probe source=probe"}
     outputs:
       - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[basecradle-log-grammar] INFO llm provider=probe source=probe")
+              assert_eq!(.message, "[basecradle-log-grammar] INFO llm end provider=probe source=probe")
               assert_eq!(.SYSLOG_IDENTIFIER, "basecradle-log-grammar")
 
   - name: "the grammar probe written as another registered agent is kept as it is"
@@ -77,13 +77,13 @@ tests:
       - insert_at: "ai_edge"
         type: "vrl"
         source: |
-          . = {"SYSLOG_IDENTIFIER": "basecradle-log-grammar", "_UID": "1002", "_SYSTEMD_UNIT": "session-43.scope", "message": "INFO llm provider=probe source=probe"}
+          . = {"SYSLOG_IDENTIFIER": "basecradle-log-grammar", "_UID": "1002", "_SYSTEMD_UNIT": "session-43.scope", "message": "INFO llm end provider=probe source=probe"}
     outputs:
       - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[basecradle-log-grammar] INFO llm provider=probe source=probe")
+              assert_eq!(.message, "[basecradle-log-grammar] INFO llm end provider=probe source=probe")
 
   - name: "the daemon writing under its own identifier is kept as it is"
     inputs:
@@ -175,13 +175,13 @@ tests:
       - insert_at: "ai_edge"
         type: "vrl"
         source: |
-          . = {"SYSLOG_IDENTIFIER": "basecradle-wake-nova", "_UID": "1000", "_COMM": "cat", "_SYSTEMD_UNIT": "session-45.scope", "message": "INFO llm provider=anthropic purpose=main model=claude-opus-5-5 duration=0.01s tokens_in=1 tokens_out=1 cost=0.000001 outcome=ok"}
+          . = {"SYSLOG_IDENTIFIER": "basecradle-wake-nova", "_UID": "1000", "_COMM": "cat", "_SYSTEMD_UNIT": "session-45.scope", "message": "INFO llm end provider=anthropic purpose=main model=claude-opus-5-5 duration=0.01s tokens_in=1 tokens_out=1 cost=0.000001 outcome=ok"}
     outputs:
       - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[unverified-basecradle-wake-nova] UNVERIFIED uid=1000 INFO llm provider=anthropic purpose=main model=claude-opus-5-5 duration=0.01s tokens_in=1 tokens_out=1 cost=0.000001 outcome=ok")
+              assert_eq!(.message, "[unverified-basecradle-wake-nova] UNVERIFIED uid=1000 INFO llm end provider=anthropic purpose=main model=claude-opus-5-5 duration=0.01s tokens_in=1 tokens_out=1 cost=0.000001 outcome=ok")
               assert_eq!(.SYSLOG_IDENTIFIER, "unverified-basecradle-wake-nova")
 
   - name: "one agent writing under another agent's wake identifier is marked"
@@ -189,13 +189,13 @@ tests:
       - insert_at: "ai_edge"
         type: "vrl"
         source: |
-          . = {"SYSLOG_IDENTIFIER": "basecradle-wake-nova", "_UID": "1002", "_COMM": "systemd-cat", "_SYSTEMD_UNIT": "basecradle-router.service", "message": "INFO llm provider=anthropic purpose=main model=claude-opus-5-5 duration=0.01s tokens_in=1 tokens_out=1 cost=0.000001 outcome=ok"}
+          . = {"SYSLOG_IDENTIFIER": "basecradle-wake-nova", "_UID": "1002", "_COMM": "systemd-cat", "_SYSTEMD_UNIT": "basecradle-router.service", "message": "INFO llm end provider=anthropic purpose=main model=claude-opus-5-5 duration=0.01s tokens_in=1 tokens_out=1 cost=0.000001 outcome=ok"}
     outputs:
       - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[unverified-basecradle-wake-nova] UNVERIFIED uid=1002 INFO llm provider=anthropic purpose=main model=claude-opus-5-5 duration=0.01s tokens_in=1 tokens_out=1 cost=0.000001 outcome=ok")
+              assert_eq!(.message, "[unverified-basecradle-wake-nova] UNVERIFIED uid=1002 INFO llm end provider=anthropic purpose=main model=claude-opus-5-5 duration=0.01s tokens_in=1 tokens_out=1 cost=0.000001 outcome=ok")
               assert_eq!(.SYSLOG_IDENTIFIER, "unverified-basecradle-wake-nova")
 
   - name: "the router's account writing under an agent's wake identifier is marked"
@@ -216,13 +216,13 @@ tests:
       - insert_at: "ai_edge"
         type: "vrl"
         source: |
-          . = {"SYSLOG_IDENTIFIER": "basecradle-wake-john", "_UID": "1000", "message": "INFO llm provider=anthropic cost=0.000001 outcome=ok"}
+          . = {"SYSLOG_IDENTIFIER": "basecradle-wake-john", "_UID": "1000", "message": "INFO llm end provider=anthropic cost=0.000001 outcome=ok"}
     outputs:
       - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[unverified-basecradle-wake-john] UNVERIFIED uid=1000 INFO llm provider=anthropic cost=0.000001 outcome=ok")
+              assert_eq!(.message, "[unverified-basecradle-wake-john] UNVERIFIED uid=1000 INFO llm end provider=anthropic cost=0.000001 outcome=ok")
               assert_eq!(.SYSLOG_IDENTIFIER, "unverified-basecradle-wake-john")
 
   - name: "a line under a fleet identifier with no _UID is marked"
@@ -230,13 +230,13 @@ tests:
       - insert_at: "ai_edge"
         type: "vrl"
         source: |
-          . = {"SYSLOG_IDENTIFIER": "basecradle-wake-nova", "message": "INFO llm provider=anthropic cost=0.000001 outcome=ok"}
+          . = {"SYSLOG_IDENTIFIER": "basecradle-wake-nova", "message": "INFO llm end provider=anthropic cost=0.000001 outcome=ok"}
     outputs:
       - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[unverified-basecradle-wake-nova] UNVERIFIED uid=none INFO llm provider=anthropic cost=0.000001 outcome=ok")
+              assert_eq!(.message, "[unverified-basecradle-wake-nova] UNVERIFIED uid=none INFO llm end provider=anthropic cost=0.000001 outcome=ok")
               assert_eq!(.SYSLOG_IDENTIFIER, "unverified-basecradle-wake-nova")
 
   - name: "a login session writing under the daemon's identifier is marked"
@@ -284,26 +284,26 @@ tests:
       - insert_at: "ai_edge"
         type: "vrl"
         source: |
-          . = {"SYSLOG_IDENTIFIER": "basecradle-log-grammar", "_UID": "1000", "message": "INFO llm provider=anthropic cost=0.000001 outcome=ok"}
+          . = {"SYSLOG_IDENTIFIER": "basecradle-log-grammar", "_UID": "1000", "message": "INFO llm end provider=anthropic cost=0.000001 outcome=ok"}
     outputs:
       - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[unverified-basecradle-log-grammar] UNVERIFIED uid=1000 INFO llm provider=anthropic cost=0.000001 outcome=ok")
+              assert_eq!(.message, "[unverified-basecradle-log-grammar] UNVERIFIED uid=1000 INFO llm end provider=anthropic cost=0.000001 outcome=ok")
 
   - name: "root writing under the grammar probe's identifier is marked"
     inputs:
       - insert_at: "ai_edge"
         type: "vrl"
         source: |
-          . = {"SYSLOG_IDENTIFIER": "basecradle-log-grammar", "_UID": "0", "message": "INFO llm provider=probe source=probe"}
+          . = {"SYSLOG_IDENTIFIER": "basecradle-log-grammar", "_UID": "0", "message": "INFO llm end provider=probe source=probe"}
     outputs:
       - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
-              assert_eq!(.message, "[unverified-basecradle-log-grammar] UNVERIFIED uid=0 INFO llm provider=probe source=probe")
+              assert_eq!(.message, "[unverified-basecradle-log-grammar] UNVERIFIED uid=0 INFO llm end provider=probe source=probe")
 
   - name: "an agent writing under the recovery check's identifier is marked"
     inputs:
@@ -339,14 +339,14 @@ tests:
       - insert_at: "ai_edge"
         type: "vrl"
         source: |
-          . = {"SYSLOG_IDENTIFIER": ["basecradle-wake-nova", "basecradle-wake-nova"], "_UID": "1000", "_COMM": "python3", "message": "INFO llm provider=anthropic cost=0.000001 outcome=ok"}
+          . = {"SYSLOG_IDENTIFIER": ["basecradle-wake-nova", "basecradle-wake-nova"], "_UID": "1000", "_COMM": "python3", "message": "INFO llm end provider=anthropic cost=0.000001 outcome=ok"}
     outputs:
       - extract_from: "ai_edge"
         conditions:
           - type: "vrl"
             source: |
               assert_eq!(.SYSLOG_IDENTIFIER, "[\"basecradle-wake-nova\",\"basecradle-wake-nova\"]")
-              assert_eq!(.message, "[[\"basecradle-wake-nova\",\"basecradle-wake-nova\"]] INFO llm provider=anthropic cost=0.000001 outcome=ok")
+              assert_eq!(.message, "[[\"basecradle-wake-nova\",\"basecradle-wake-nova\"]] INFO llm end provider=anthropic cost=0.000001 outcome=ok")
 
   - name: "the wake prefix with no agent after it is marked"
     inputs:
