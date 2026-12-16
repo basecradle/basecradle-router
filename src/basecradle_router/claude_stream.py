@@ -913,6 +913,8 @@ class Translator:
             if isinstance(session, str) and _SESSION.fullmatch(session):
                 self.session = session
         elif subtype == "status" and event.get("status") == "requesting":
+            if event.get("parent_tool_use_id") is not None:
+                return  # a subagent's request: never the main thread's attempt
             self._requested_at = now
             self._retries = 0
             self._no_response = False
@@ -1259,10 +1261,11 @@ class Translator:
             )
 
     def _take_attempt(self) -> str | None:
-        """The ``call=`` of the main-thread attempt a failure or a retry ends, no longer open.
+        """The ``call=`` of the main-thread attempt a failure ends, no longer open.
 
         The request still out (``requesting`` and no ``message_start`` yet), else the call that
-        began streaming last. ``None`` when nothing is in flight: the end then stands alone.
+        began streaming last: the synthetic ``assistant`` line names the main thread itself
+        (``parent_tool_use_id`` null). ``None`` when nothing is in flight: the end stands alone.
         """
         if self._pending is not None:
             call, self._pending = self._pending, None
@@ -1277,30 +1280,42 @@ class Translator:
         The stream says when an attempt failed and writes nothing when the next one goes out, so
         the next ``llm start`` is written directly after this end, with a new ``call=``: a call
         waiting to be retried reads as running.
+
+        The attempt it ends is the request still out, never a call already streaming: a retry
+        line names no thread, and in every stream read for #481 the main thread's retries come
+        between its ``requesting`` and its ``message_start``. With no request out, the end stands
+        alone and starts nothing, so a retry from anywhere else can never close the main thread's
+        call or leave a start behind. One that names a subagent (``parent_tool_use_id``) stands
+        alone and touches nothing of the main thread's.
         """
         attempt = rates.count(event.get("attempt"))
         max_retries = rates.count(event.get("max_retries"))
-        self._retries += 1
-        self._max_retries = max_retries
-        self._no_response = isinstance(event.get("no_response"), Mapping)
+        no_response = isinstance(event.get("no_response"), Mapping)
         delay = event.get("retry_delay_ms")
+        pending = None
+        if event.get("parent_tool_use_id") is None:
+            self._retries += 1
+            self._max_retries = max_retries
+            self._no_response = no_response
+            pending, self._pending = self._pending, None
         self._llm(
             "WARNING",
-            self._take_attempt() or self._new_call(),
+            pending or self._new_call(),
             purpose="main",
             model=self.model,
             outcome="retrying",
             attempt=f"{attempt}/{max_retries + 1}"
             if attempt is not None and max_retries is not None
             else None,
-            reason=fault_slug(event.get("error_status"), no_response=self._no_response),
+            reason=fault_slug(event.get("error_status"), no_response=no_response),
             next_in=seconds(delay / 1000)
             if isinstance(delay, (int, float))
             and not isinstance(delay, bool)
             and math.isfinite(delay)
             else None,
         )
-        self._pending = self._llm_start(self.model)
+        if pending is not None:
+            self._pending = self._llm_start(self.model)
 
     def _call_failed(
         self, event: Mapping[str, Any], message: Mapping[str, Any], now: float

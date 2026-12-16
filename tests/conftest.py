@@ -75,7 +75,11 @@ FORGED_REPLY = "\n".join(
 
 @pytest.fixture
 def noc_counted_head() -> re.Pattern[str]:
-    """What the NOC counts: a model call, a tool, a charge or a key spend at the head position."""
+    """A head of a model call, a tool, a charge or a key spend at the NOC's head position.
+
+    Broader than what the NOC counts on purpose (it counts no start line, basecradle-noc#2028):
+    the test is that no line of model-written text can stand at the position at all.
+    """
     return re.compile(NOC_HEAD_POSITION + "(?:llm|tool|charge|key spend) ")
 
 

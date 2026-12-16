@@ -1825,20 +1825,51 @@ def test_a_failed_call_ends_the_attempt_its_request_started() -> None:
     ]
 
 
+RETRY = json.dumps({"type": "system", "subtype": "api_retry", "attempt": 1, "max_retries": 2,
+                    "error_status": 529, "retry_delay_ms": 500})  # fmt: skip
+
+
 def test_a_retry_or_a_failure_with_nothing_in_flight_stands_alone() -> None:
-    retry = json.dumps({"type": "system", "subtype": "api_retry", "attempt": 1, "max_retries": 2,
-                        "error_status": 529, "retry_delay_ms": 500})  # fmt: skip
     failure = json.dumps({"type": "assistant", "parent_tool_use_id": None,
                           "message": {"model": "<synthetic>", "content": []},
                           "is_api_error_message": True, "api_error_status": 529})  # fmt: skip
-    out = translate([_init(), retry, failure, RESULT])
-    assert [line.split(" call=")[0][:40] for line in out[:3]] == [
-        "WARNING llm end provider=anthropic purpo",  # the retry: nothing started, so alone
-        "INFO llm start provider=anthropic purpos",  # the attempt the retry says goes next
-        "WARNING llm end provider=anthropic purpo",  # which the failure ends
+    out = translate([_init(), RETRY, failure, RESULT])
+    assert [line["outcome"] for line in llm_lines(out)] == ["retrying", "failed"]
+    open_starts, alone, starts = _pairs(out)
+    assert not open_starts and not starts and list(alone) == ["1", "2"]
+
+
+@pytest.mark.parametrize("parent", [None, "toolu_01FabNova99Tool0001"])
+def test_a_retry_never_closes_a_call_already_streaming(parent: str | None) -> None:
+    # A retry line names no thread. One that arrives while the main thread's call streams (a
+    # subagent's, say) stands alone: the call still ends on its own `message_stop`, billed.
+    retry = json.loads(RETRY) | ({"parent_tool_use_id": parent} if parent else {})
+    out = translate([_init(), _start("msg_01FabNova95Call0001"), json.dumps(retry),
+                     _event("message_delta"), _event("message_stop"), RESULT])  # fmt: skip
+    assert [(line["outcome"], line["call"]) for line in llm_lines(out)] == [
+        ("retrying", "2"),
+        ("ok", "1"),
     ]
-    open_starts, alone, _starts = _pairs(out)
-    assert not open_starts and list(alone) == ["1"]
+    assert not _pairs(out)[0] and not [line for line in out if "could not place" in line]
+
+
+def test_a_subagents_retry_never_ends_the_main_threads_request() -> None:
+    asking = json.dumps({"type": "system", "subtype": "status", "status": "requesting"})
+    retry = json.loads(RETRY) | {"parent_tool_use_id": "toolu_01FabNova99Tool0001"}
+    out = translate([_init(), asking, json.dumps(retry), _start("msg_01FabNova96Call0001"),
+                     _event("message_delta"), _event("message_stop"), RESULT])  # fmt: skip
+    assert [(line["outcome"], line["call"]) for line in llm_lines(out)] == [
+        ("retrying", "2"),
+        ("ok", "1"),
+    ]
+    assert not _pairs(out)[0]
+
+
+def test_a_subagents_request_line_is_never_the_main_threads_attempt() -> None:
+    asking = {"type": "system", "subtype": "status", "status": "requesting",
+              "parent_tool_use_id": "toolu_01FabNova99Tool0001"}  # fmt: skip
+    out = translate([_init(), json.dumps(asking), RESULT])
+    assert not [line for line in out if headed(line, LLM_START)]
 
 
 def test_a_call_with_no_request_line_starts_at_its_message_start() -> None:
