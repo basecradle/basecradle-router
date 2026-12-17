@@ -98,9 +98,10 @@ the daemon's *wake targets*, resolved from the registry below. Provisioning them
                                    #   router-writable; it loads only three source files from
                                    #   app/src, each verified root-owned from `/` down first.
   bin/set-wake-bin                 # root-owned (root:root, 0755) one-field registry setter (#535):
-                                   #   moves one harness agent's wake_bin between its home and its
-                                   #   sealed tree, judged by wake-runner's own gate. Run by root
-                                   #   (the NOC), never through the router's sudoers rule.
+                                   #   moves one BaseCradle Harness agent's wake_bin between
+                                   #   its home and its sealed tree, judged by wake-runner's
+                                   #   own gate. Run by root (the NOC), never through the
+                                   #   router's sudoers rule.
   bin/fleet-writers                # root-owned (root:root, 0755) writer-map builder (#484), run as
                                    #   root by basecradle-router-writers.service before every daemon
                                    #   start; writes /etc/vector/fleet-writers.csv (Part 5).
@@ -170,7 +171,7 @@ part of that agent's own onboarding, not the daemon's.
 #### Reading a Wake's Ledger
 
 `wake-runner` routes each wake's stdout+stderr into journald under the identifier
-`basecradle-wake-<os_user>`, so one agent's wake output — including the harness's per-step ledger
+`basecradle-wake-<os_user>`, so one agent's wake output — including the BaseCradle Harness's per-step ledger
 (`step N/M: tools=… (…s)`, `wake used X/N steps`) and its install/config warnings — is greppable on
 its own:
 
@@ -235,7 +236,7 @@ that module's docstring.
   never starts a record without the lead. `wake-runner`'s `jq` fallback writes the reply by the same
   rule, and a test holds its output to the translator's, line for line. `claude`'s own stderr still reaches the journal raw.
 - **The record.** These lines are a builder's only record of its calls (basecradle#789, #486), each
-  under the contract's head, so every NOC column reads them as it reads a harness agent's. A call's
+  under the contract's head, so every NOC column reads them as it reads a BaseCradle Harness agent's. A call's
   `llm end` line carries the price of its tokens, and a server-side tool's fee rides its own `tool
   end … executor=server` line beside it: a wake's `llm end` and `tool end` dollars together are
   Claude Code's stated total. A start carries nothing to count.
@@ -326,9 +327,9 @@ becomes `'` — never `\"`. A backslash is an ordinary character. The fleet's co
 outside every quoted value by counting the `"` before it, so an escaped quote would flip that count and
 let a value forge a line's own fields (#396). `logfmt.log_fields` renders it, and a value reaches a
 router line only through it: `tests/test_logfmt.py` fails on any log format that drops one in after a
-key (`key=%s`). Two differences from the harness's `kv`, both deliberate: the router also turns every
+key (`key=%s`). Two differences from the BaseCradle Harness's `kv`, both deliberate: the router also turns every
 other control character (an escape, a NUL) into a space, so no value can paint the line; and it does
-not bound a value's length, which the harness does at 240 characters (that is a separate job from
+not bound a value's length, which the BaseCradle Harness does at 240 characters (that is a separate job from
 quoting, and the router has never done it).
 
 The vocabulary, in the order one delivery produces it:
@@ -404,7 +405,7 @@ a retry as on a first wake. A probe carries none.
   journal.
 
 **The colours** (fleet-wide — defined once in basecradle-harness `docs/telemetry.md` → The Palette, and carried on
-the harness's and the NOC's journald surfaces too, so a colour means the same thing whichever daemon
+the BaseCradle Harness's and the NOC's journald surfaces too, so a colour means the same thing whichever daemon
 emitted the line):
 
 | Colour | Applied to |
@@ -588,7 +589,7 @@ BASECRADLE_ROUTER_GITHUB_TRUSTED_ACTORS=<comma-separated GitHub logins: drawkkwa
 # armed; with ..._SHARED_SECRET_FALLBACK=0 it can verify nothing, so omit it (issue #337):
 # BASECRADLE_ROUTER_BASECRADLE_WEBHOOK_SECRET=<the shared fallback Integration Signing Key>
 #
-# Per-recipient signing keys (issue #236) — ONE key per harness agent, named by its slug
+# Per-recipient signing keys (issue #236) — ONE key per BaseCradle Harness agent, named by its slug
 # upper-cased with every character outside [A-Za-z0-9_] replaced by _ (glm-5.2 -> GLM_5_2;
 # a name systemd will not pass through never reaches the daemon at all).
 # A delivery is verified with its own recipient's key; an agent with no key here
@@ -750,7 +751,7 @@ the probe passes both untouched:
   failed wake covers nothing, so the delivery behind it keeps its own chance. GitHub timestamps are whole
   seconds and never later than the truth, so every clock error errs towards an extra wake, never a lost one.
   The platform route stamps the delivery's `occurred_at` (the record's own `created_at`, also whole seconds)
-  and coalesces per **timeline** (#311): a harness wake reads everything past its marks on its timeline,
+  and coalesces per **timeline** (#311): a BaseCradle Harness wake reads everything past its marks on its timeline,
   whatever delivery woke it, so the messages that queue behind one long wake cost one follow-up, not one
   empty wake each. Coverage is kept **per agent** — a timeline is shared by every agent viewing it, and one
   agent's session read nothing for another.
@@ -768,13 +769,13 @@ adding `basecradle` to `BASECRADLE_ROUTER_ENABLED_ROUTES` (the platform signs ea
 recipient's **Integration Signing Key**, HMAC-SHA256 over the raw body in `X-BaseCradle-Signature`,
 exactly like GitHub). The platform decides what to deliver to whom, so a valid signature *is* the
 trust — there is no extra actor allow-list here. A `message.created` delivery resolves to the agent by its BaseCradle user uuid
-(`recipient_uuid`) and wakes that agent's harness for the event's `timeline_uuid`.
+(`recipient_uuid`) and wakes that agent's runtime instance for the event's `timeline_uuid`.
 
 ##### Per-recipient verification keys (issue #236)
 
 An Integration Signing Key belongs to **one agent**, so the route selects the verification key by the
 delivery's `recipient_uuid` rather than verifying everything with one route-wide value. A single shared
-value made all seven harness agents interchangeable at the signature: any holder of it could forge a
+value made all seven BaseCradle Harness agents interchangeable at the signature: any holder of it could forge a
 delivery addressed to any other agent, and one leak meant rotating every one of them
 (basecradle/basecradle#497). The route reads `recipient_uuid` out of the still-unverified body, uses it
 for **nothing but key selection** (it is shape-checked to a uuid first, and every way the body can
@@ -804,7 +805,7 @@ verify — the same posture as the github trust allow-list:
   here would leave that agent on the shared secret *after* the platform had rotated it, and **five
   consecutive verification failures auto-disable an integration on the platform**;
 - a key set to an **empty value** (`""` is a usable HMAC key — one anybody can compute with);
-- **the fallback retired while any registered harness agent still has no key of its own**, which would leave
+- **the fallback retired while any registered BaseCradle Harness agent still has no key of its own**, which would leave
   that agent permanently unverifiable while the box looked perfectly healthy;
 - **two registry keys normalising onto one variable name** (`glm-5.2` and `glm-5-2` both give
   `…_GLM_5_2`) — the scrub is lossy, and a shared name means one agent's secret verifies another's
@@ -850,8 +851,8 @@ Integration Signing Keys alongside `bc_uat_…` user tokens), so a value of eith
 does not reach Better Stack.
 
 The **wake-rate circuit breaker** (issue #110) is the router's cross-agent runaway backstop. The router
-is the single chokepoint for every wake, so it alone can catch a runaway loop the per-agent harness layer
-can't (a harness that crashes before it can self-track, a multi-agent ping-pong, a novel loop from a
+is the single chokepoint for every wake, so it alone can catch a runaway loop the BaseCradle Harness's own per-agent
+layer can't (a BaseCradle Harness that crashes before it can self-track, a multi-agent ping-pong, a novel loop from a
 drop-in `tools/` or MCP server). It tracks wakes per **agent** (and per **(agent, timeline/issue)**) in a
 rolling window; over a generous sanity cap it **trips** — stops dispatching that scope's wakes, logs a
 visible refusal, and escalates with a loud `event=breaker_tripped` `ERROR` the NOC can detect — then
@@ -860,7 +861,7 @@ visible refusal, and escalates with a loud `event=breaker_tripped` `ERROR` the N
 so legitimate multi-peer activity never trips it. Refusing a wake never loses data — the platform's
 cursor-paginated read API is the source of truth and push is best-effort — so a tripped agent simply
 pauses its push until the loop is understood. The breaker is defense-in-depth with, and independent of,
-the harness's own per-timeline self-breaker (basecradle-harness#138): no shared protocol, each trips on
+the BaseCradle Harness's own per-timeline self-breaker (basecradle-harness#138): no shared protocol, each trips on
 its own view.
 
 The **wake scheduler** (issue #182) decides *which* pending wake runs *when*. Each accepted webhook is
@@ -889,7 +890,7 @@ dangerous direction — at worst it no-ops. `BASECRADLE_ROUTER_DEDUP_TTL` (defau
 tunes it.
 
 The **NOC wake-lock interlock** (issue #120, counterpart to basecradle-noc#38) keeps the router from
-waking an agent while the NOC is converging (upgrading) its harness — a wake landing on a half-installed
+waking an agent while the NOC is converging (upgrading) its runtime — a wake landing on a half-installed
 venv is the failure to avoid. The NOC writes a root-owned lock at
 `/run/basecradle-noc/wake-locks/<slug>.lock` (on the `/run` tmpfs, so a reboot clears stale locks) for
 the duration of a converge; before each wake the router reads the agent's lock and, if it is **present
@@ -902,14 +903,14 @@ pinned by the capital) and it is harmless with no locks present — no lock file
 content is non-secret (slug + converge reason + timestamps), so the NOC publishes it world-readable
 (root-owned `0644` in a `0755` dir) and the unprivileged `router` daemon reads it directly; a perms fault
 fails *open* (the router wakes) with a loud `event=wake_lock_unreadable` `ERROR` rather than wedge the
-fleet. Independent of the harness's own self-breaker and of the wake-rate breaker — defense-in-depth,
+fleet. Independent of the BaseCradle Harness's own self-breaker and of the wake-rate breaker — defense-in-depth,
 each layer on its own view.
 
 #### The registry (`agents.json`)
 
 A JSON object of **agent key → fields** — the daemon's wake-resolution table, maintained on the box by
 the operator (the daemon reads it; it never writes it). The key is the agent's stable slug: a GitHub
-builder's key is the `owner/name` repo it captains; a harness agent's key is its bare slug (e.g. `nova`).
+builder's key is the `owner/name` repo it captains; a BaseCradle Harness agent's key is its bare slug (e.g. `nova`).
 An entry's `kind` selects how it is read (absent ⇒ `github`); existing github entries are unchanged.
 
 ```jsonc
@@ -921,7 +922,7 @@ An entry's `kind` selects how it is read (absent ⇒ `github`); existing github 
     "clone_path": "/home/basecradle-ruby-ai/repos/basecradle-ruby",
     "bot_slug": "basecradle-ruby-ai"
   },
-  // A harness agent: woken via its OWN wake CLI in its venv, resolved by its
+  // A BaseCradle Harness agent: woken via its OWN wake CLI in its venv, resolved by its
   // BaseCradle user uuid. No bot_slug; carries kind/recipient_uuid/wake_bin.
   // Unsealed, shown here: the venv is in its home. Sealed, the wake_bin is
   // /opt/basecradle-harness/venv/nova/bin/basecradle-harness-wake (#535, below).
@@ -935,9 +936,9 @@ An entry's `kind` selects how it is read (absent ⇒ `github`); existing github 
 }
 ```
 
-The `wake-runner` reads the same registry: for a harness entry it launches **only** the pinned
+The `wake-runner` reads the same registry: for a BaseCradle Harness entry it launches **only** the pinned
 `wake_bin` (which must lie inside that agent's sealed tree, or, while it has none, its `/home/<user>`:
-*A sealed harness agent*, below), never a caller-supplied path — the same
+*A sealed BaseCradle Harness agent*, below), never a caller-supplied path — the same
 registry-is-the-only-authority rule that confines builders to the system `claude`.
 
 #### The clone and the `wake_bin` must be plain paths — no symlink component (basecradle/basecradle#576)
@@ -955,7 +956,7 @@ ordinary files and directories, so this is a constraint on how an entry is writt
 registered. Nothing about the privilege boundary changed — the `cd` and the `exec` still happen after the
 drop, as the agent, which is what makes root's part of this a check and not an action.
 
-#### A sealed harness agent: its `wake_bin` outside the home (#535)
+#### A sealed BaseCradle Harness agent: its `wake_bin` outside the home (#535)
 
 An unsealed agent's venv is in its home, which it writes, so it can rename the folder and put its own in
 its place. A **sealed** agent's environment is at **`/opt/basecradle-harness/venv/<os_user>/`**, built by
@@ -966,7 +967,7 @@ group and can never write, `chmod`, rename or replace it. The path is one consta
 
 **The registry decides which place an agent wakes from; `wake-runner` never infers it.** Inferring
 "sealed" from the tree's presence would read a sealed agent whose tree went missing as an unsealed one and
-fall back to its home. Every harness `wake_bin` goes through one gate, `harness_wake_bin`:
+fall back to its home. Every BaseCradle Harness `wake_bin` goes through one gate, `harness_wake_bin`:
 
 - **Under `/opt/basecradle-harness/venv/`** → the two parents must be real directories (no symlink),
   owned by root, with no group or other write and no access control list; the path is walked by
@@ -999,7 +1000,7 @@ env file lives, and it is #536.
 
 **Moving one agent: `set-wake-bin`.** Root runs
 `/opt/basecradle-router/bin/set-wake-bin <agent-key> <wake_bin>`, which changes
-`.[<agent-key>].wake_bin` of one harness entry and no other value (jq writes the file back in its own
+`.[<agent-key>].wake_bin` of one BaseCradle Harness entry and no other value (jq writes the file back in its own
 layout). It judges the value with `wake-runner`'s own gate, carried byte for byte
 (`tests/test_set_wake_bin.py` pins the copy), so it never writes a value the next wake would refuse. It
 holds an exclusive lock on `/etc/basecradle-router` from the read to the rename (a lock not had in 30
@@ -1034,7 +1035,7 @@ A wake that gives up on an outage — a vendor's rate limit, a vendor that is do
 exits **75** (`EX_TEMPFAIL`). Three tries in ten seconds meet the same refusal, so the router does not
 retry it at once: it tries the delivery again at about **1, 5 and 30 minutes**, as a job queue retries a
 failed job (`@origin`, 2026-11-20). Any other non-zero exit is the crash it always was: three quick tries,
-then `outcome=failed`. Until the harness exits 75, nothing earns the schedule.
+then `outcome=failed`. Until a wake exits 75, nothing earns the schedule.
 
 - **Each delivery has its own schedule**, and nothing carries from one delivery to the next. It ends when
   the delivery's work is done or its four attempts are spent; the fourth's temporary failure is the
@@ -1184,7 +1185,7 @@ only other bound on one is the unit's `TimeoutStopSec`, and that bites only duri
 
 **What reads as a stop is exit `-15`/`-9` and nothing else:** `sudo` died by the signal, which happens only
 when a signal from outside the wake reached `sudo` or `runuser` — this op, or a `pkill -f`. A signal death
-*inside* the wake (the harness's own watchdog, the kernel's OOM killer, a hand `kill <pid>` of the binary)
+*inside* the wake (the runtime's own watchdog, the kernel's OOM killer, a hand `kill <pid>` of the binary)
 reaches the router as `runuser`'s `143`/`137`, which it cannot tell from a crash — so those keep their retry
 and their *Wake Failed* page. To stop a wake, use this op.
 
@@ -1290,7 +1291,7 @@ journald identifier (`basecradle-router`) via `systemd-cat`, ships through Vecto
 line, and the guard reads it off the live stream.
 
 Two discriminators keep it out of production alerting, and they are two because their consumers are
-(the joint shape ratified with the harness on `basecradle-noc#509`):
+(the joint shape ratified with `basecradle-harness` on `basecradle-noc#509`):
 
 | Channel | Carries | Keeps clean |
 |---|---|---|
@@ -1332,7 +1333,7 @@ than a read-back, made from the side that can actually make it.
 The read-back was **dropped rather than made conditional on the principal**: a verdict whose strength
 depends on who ran it is a claim that lies about itself, and the readable arm would never execute on
 this box at all. `basecradle-noc#409`'s own lesson is that a probe proves what the principal that ran
-it can reach — the honest response is to narrow the claim, not to fork it. (The harness keeps its
+it can reach — the honest response is to narrow the claim, not to fork it. (The BaseCradle Harness keeps its
 read-back, where its principals are regular users and it costs nothing.)
 
 **It proves rendering, never extraction** — it cannot see ClickHouse and must not gain a way to, or it
@@ -1671,12 +1672,12 @@ the wrapper and the managed units in lockstep with `main` on every deploy.)
   (`deploy/sudoers/basecradle-router`). The wrapper's runtime contract:
   `sudo /opt/basecradle-router/bin/wake-runner --user <os_user> --cwd <clone_path> -- <wake command>`,
   where the wake command is `claude -p "<trigger>"` for a builder or `<wake_bin> --timeline "<uuid>"`
-  for a harness agent (#87) — the binary decided by the registry, never the caller's argv. A
+  for a BaseCradle Harness agent (#87) — the binary decided by the registry, never the caller's argv. A
   builder's command must be **exactly** those three words: the wrapper appends the stream flags
   itself (`--output-format stream-json --verbose --include-partial-messages`) and pipes the stream
   into `/opt/basecradle-router/bin/claude-stream-translate`, so the caller's whole say is the
   trigger (#481). The
-  `sudoers` rule is command-generic (it grants only the wrapper), so adding the harness kind needs no
+  `sudoers` rule is command-generic (it grants only the wrapper), so adding the `harness` kind needs no
   sudoers change: the registry entry for the new agent is what authorizes its wake.
   It enforces the boundary — root-only, target a registered agent login user (UID ≥ 1000, in the registry
   with that exact clone), `claude`-only — then `runuser`s to the agent, which loads its own `agent.env`
@@ -1772,7 +1773,7 @@ each host carries its own copy of all three under **`deploy/hosts/<fqdn>/`**:
 | Host | What it is | Better Stack source (ingest host) | Reboot window |
 |---|---|---|---|
 | `ai.basecradle.com` | the production router box | **`basecradle.com Fleet Servers`** (`s2531770.eu-fsn-3.betterstackdata.com`) | `05:00 America/Chicago` + ≤15 min |
-| `red.basecradle.com` | the red-team fleet server; daemon deployed, harness-only (the `basecradle` route, no `github`, #417) | **`basecradle.com Fleet Servers`**, shared with `ai` (`s2531770.eu-fsn-3.betterstackdata.com`) | `07:00 UTC` + ≤15 min |
+| `red.basecradle.com` | the red-team fleet server; daemon deployed, BaseCradle Harness agents only (the `basecradle` route, no `github`, #417) | **`basecradle.com Fleet Servers`**, shared with `ai` (`s2531770.eu-fsn-3.betterstackdata.com`) | `07:00 UTC` + ≤15 min |
 | `ubuntu-1.landfill.click` | @steve's box (Organization Landfill); no daemon deployed yet | **`landfill.click Fleet Servers`**, id 2780873 (`s2780873.eu-central-1a.betterstackdata.com`) | `12:00 UTC` + ≤15 min (interim slot) |
 
 - **`deploy/hosts/<fqdn>/Caddyfile`** — the daemon-fronting Caddyfile, its site name the host's FQDN.
@@ -1941,7 +1942,7 @@ never out of the mirrored tree), and they are this repo's to keep stable:
 | Contract | What the op does with it |
 |---|---|
 | `/opt/basecradle-router/app` | the **root-owned** daemon tree the op mirrors into (protecting its `.venv`, the one `router:router` path). Ownership is narrowed **before** the mirror and **read back after** it, and only then is anything root-owned installed (basecradle-noc#777). The op then runs **`uv sync --locked`** as `router`. The sync must land **before** the restart: the unit starts cache-less and `--no-sync`, so it neither rebuilds nor reaches the network — it runs exactly what the sync left (#280, #297). |
-| `deploy/bin/*` | **every** file reinstalled root-owned (`root:root`, `0755`) to `/opt/basecradle-router/bin/<name>` on every deploy (globbed, basecradle-noc#428), so a newly-added root-owned helper is never missed — today `wake-runner`, `probe-ack` (#208), `reboot-if-required.sh` (#297), `stop-wake` (#386), `claude-stream-translate` (#481: `wake-runner` refuses every builder wake while it is missing), `fleet-writers` (#484: the writer map Vector cannot start without), `set-wake-bin` (#535: the NOC's one-field registry setter for sealing a harness agent), and `router-admin` (the NOC calls the `app/` copy). **This is the path anything of ours that runs as root must live at**, so a root `ExecStart=` never depends on how the mirrored `app/` tree happens to be owned. `wake-runner` must be present and executable in the deployed tree, or the deploy fails. |
+| `deploy/bin/*` | **every** file reinstalled root-owned (`root:root`, `0755`) to `/opt/basecradle-router/bin/<name>` on every deploy (globbed, basecradle-noc#428), so a newly-added root-owned helper is never missed — today `wake-runner`, `probe-ack` (#208), `reboot-if-required.sh` (#297), `stop-wake` (#386), `claude-stream-translate` (#481: `wake-runner` refuses every builder wake while it is missing), `fleet-writers` (#484: the writer map Vector cannot start without), `set-wake-bin` (#535: the NOC's one-field registry setter for sealing a BaseCradle Harness agent), and `router-admin` (the NOC calls the `app/` copy). **This is the path anything of ours that runs as root must live at**, so a root `ExecStart=` never depends on how the mirrored `app/` tree happens to be owned. `wake-runner` must be present and executable in the deployed tree, or the deploy fails. |
 | `deploy/systemd/*.service` + `*.timer` | **all** unit files installed (globbed `0644`), so a newly-added unit is never missed. Enable **policy stays the router's**: the op arms every `*.timer` (`enable --now`) and keeps `basecradle-router.service` enabled, but **never enables `*.service` generically** — it cannot tell `recovery.service` (must be enabled) from `reboot.service` (must stay timer-triggered, though it carries `[Install]`). **The reboot timer is not here**: it is per host (next row). |
 | `deploy/hosts/<fqdn>/basecradle-router-reboot.timer` | the host's **own** reboot window (#334), installed `0644` to `/etc/systemd/system/` and armed (`enable --now`) like the shared timers. There is deliberately no shared copy: a host whose directory lacks it gets no reboot timer, never another box's window. |
 | `/etc/basecradle-router/deployed-sha` | the SHA stamp, written `0644` — the drift source `drift-check.sh` reads. The file mode is world-readable but its directory is not: `/etc/basecradle-router` is `750 root:router` (it also holds `router.env`), so only root and the `router` group reach the stamp. That is by design — the drift unit runs `User=router` and traverses as a group member; any other reader (an operator account included) needs `sudo`. |
@@ -1985,7 +1986,7 @@ Cases 1–3 run wherever the daemon enables the `github` route, read from `BASEC
 exactly as `load_config` reads it (absent means the default, `github`), and there the github secret and
 trusted actors are **required**, as the daemon requires them. They are gated on the route list, never on
 the secret's absence: a github box that lost its secret dies rather than quietly skipping the trust-gate
-proof. A box whose daemon does not enable github — `red.basecradle.com`, harness-only, is the first (#417) —
+proof. A box whose daemon does not enable github — `red.basecradle.com`, BaseCradle Harness agents only, is the first (#417) —
 skips them, never reads the github variables, and asserts instead that an unsigned github delivery sent on
 **loopback**, straight to the daemon, finds **no route** there (**404**) — loopback because what reaches the
 daemon through Caddy is Caddy's routing as well. That makes the skip a live fact rather than an inference: were `router.env` read one
@@ -2010,11 +2011,11 @@ merely self-gated on the fallback flag would have kept the deploy green while pr
 verified, which the status code cannot carry, and the one thing that distinguishes a completed cutover from
 a half-landed one.
 
-A host with **no harness agent registered** and the fallback retired — every new router host until its
+A host with **no BaseCradle Harness agent registered** and the fallback retired — every new router host until its
 first agent lands — has no key to verify under at all, so cases 4 and 5 are **skipped, saying why**, and
 case 6's 401 is still asserted. The daemon boots there (`load_recipient_keyring` refuses a retired fallback
 only by naming an unprovisioned agent, and there is none), so a gate that died on it failed every new host's
-first deploy (#338). A harness agent registered with **no** key and the fallback retired is still a death:
+first deploy (#338). A BaseCradle Harness agent registered with **no** key and the fallback retired is still a death:
 the daemon cannot boot in that state, so a pass would describe a box that does not exist.
 `tests/test_smoke_test_registry_states.py` runs the whole script over all three registry states.
 
@@ -2025,7 +2026,7 @@ them — so no agent is ever hardcoded here. What keeps case 5 safe against prod
 `normalize` is what stops it. `tests/test_smoke_test_assertions.py` reads that event type back out of the
 shipped script and fails if it ever enters the route's `_ACTIONABLE_EVENTS`, so the one edit that would turn
 this gate into a live wake cannot land quietly. The cost is deliberate: an *actionable* basecradle delivery
-reaching resolve is no longer proven live (it would require waking a real harness), so it stays offline in
+reaching resolve is no longer proven live (it would require waking a real BaseCradle Harness agent), so it stays offline in
 `tests/test_basecradle_route.py` and `tests/test_server_e2e.py`.
 
 Cases 7–8 pin where the **synthetic wake's** injection point lives (#208):

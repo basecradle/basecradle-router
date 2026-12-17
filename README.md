@@ -10,11 +10,11 @@ fleet's home servers.
 A small, source-agnostic **core** (verify → normalize → resolve → wake → report) plus **pluggable
 route modules** — adding a source is implementing one route, never forking the daemon.
 
-Every input path for an agent converges on its **one harness instance** (the constitution's
+Every input path for an agent converges on its **one runtime instance** (the constitution's
 unified-identity rule), so the router is a **per-agent serializing multiplexer**: `N inputs → one
-harness instance per agent`. A new source routes to the agent's *existing* instance and its wakes
+runtime instance per agent`. A new source routes to the agent's *existing* instance and its wakes
 serialize behind every other source's — never a second instance, never two parallel sessions over one
-memory. See [`CLAUDE.md`](CLAUDE.md) → "One harness instance per agent" for the rules and the
+memory. See [`CLAUDE.md`](CLAUDE.md) → "One runtime instance per agent" for the rules and the
 [`router-wake-pipeline`](.claude/skills/router-wake-pipeline/SKILL.md) skill for the mechanism.
 
 Because the router is the fleet's wake edge, it also has to **prove** its own claims: an agent can be

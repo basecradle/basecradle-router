@@ -56,20 +56,20 @@ The router runs on the fleet's **Ubuntu home servers** — the boxes where the a
 - The router **wakes an agent by running its headless Claude Code as that agent's OS user**, in that user's repo clone. The woken agent stays an **independent, separately-chartered context** — the router delivers a trigger; it never *becomes* the agent.
 - The router runs as a `systemd` service. The box holds the fleet's crown jewels — **harden it; least privilege everywhere.**
 
-### One harness instance per agent — the router is a per-agent serializing multiplexer
+### One runtime instance per agent — the router is a per-agent serializing multiplexer
 
-An agent's identity is **singular across every input path** (`constitution.md` → "Sovereignty and Governance"), so every channel that can address an agent converges on **one harness instance per agent** — its own OS user, home, and memory. The router has many inputs and one terminus per agent, `N inputs → one harness instance per agent`, and this is law:
+An agent's identity is **singular across every input path** (`constitution.md` → "Sovereignty and Governance"), so every channel that can address an agent converges on **one runtime instance per agent** — its own OS user, home, and memory. The router has many inputs and one terminus per agent, `N inputs → one runtime instance per agent`, and this is law:
 
-- **An input routes to the agent's existing harness instance — never stands up a second.** One agent ↔ one harness instance, both ways. Different capability per channel is one harness with modes/tools — never two harnesses; different capability ≠ different brain.
+- **An input routes to the agent's existing runtime instance — never stands up a second.** One agent ↔ one runtime instance, both ways. Different capability per channel is one runtime instance with modes/tools — never two; different capability ≠ different brain.
 - **One ordered stream per agent — never two parallel wakes for one agent** (two live sessions on one memory store is split-brain). The wake scheduler (`scheduler.WakeScheduler`) serializes an agent's wakes, and the per-agent lock (`concurrency.AgentLocks`), held across the wake in `pipeline.Pipeline.execute`, is the last-line net. Both are keyed on the agent's `harness_key`, **never the repo**: every input resolves to an agent; not every input carries a repo.
 - **An ordered stream is not a wake per delivery.** A delivery that a successful wake on the same stream already read collapses into it (`coalesce.WakeCoverage`, keyed per agent), and one whose work ended while it waited is dropped by its route's `recheck`. Both are route opt-ins.
-- **Unified memory, not unified conversation.** The router preserves each event's source/thread context so the harness can map each input to its own session.
+- **Unified memory, not unified conversation.** The router preserves each event's source/thread context so the runtime can map each input to its own session.
 
-**When you add a route module:** resolve the event to its agent and hand it to the same core pipeline. Never give a route its own wake path or its own harness for an agent.
+**When you add a route module:** resolve the event to its agent and hand it to the same core pipeline. Never give a route its own wake path or its own runtime instance for an agent.
 
 ### The wake-rate circuit breaker — the cross-agent runaway backstop
 
-The router is the **single chokepoint for every wake**, so it holds the cross-agent backstop for a runaway loop the harness's own self-breaker cannot catch: `breaker.WakeRateBreaker`, consulted in `pipeline.Pipeline.execute` **inside the per-agent lock and immediately before the wake** — that placement is what makes it count dispatch rate rather than delivery rate, so it stays there. It caps wakes per agent and per (agent, stream) (`Event.stream_key`); a trip is **loud, never silent** (a `BREAKER`/`IGNORED` decision plus an `event=breaker_tripped` `ERROR` the NOC alarms on); it auto-resets after the cooldown; and it shares no protocol with the harness-side layer. Thresholds are tunable in `router.env` (`deploy/README.md`).
+The router is the **single chokepoint for every wake**, so it holds the cross-agent backstop for a runaway loop the BaseCradle Harness's own self-breaker cannot catch: `breaker.WakeRateBreaker`, consulted in `pipeline.Pipeline.execute` **inside the per-agent lock and immediately before the wake** — that placement is what makes it count dispatch rate rather than delivery rate, so it stays there. It caps wakes per agent and per (agent, stream) (`Event.stream_key`); a trip is **loud, never silent** (a `BREAKER`/`IGNORED` decision plus an `event=breaker_tripped` `ERROR` the NOC alarms on); it auto-resets after the cooldown; and it shares no protocol with the BaseCradle Harness's layer. Thresholds are tunable in `router.env` (`deploy/README.md`).
 
 Before changing `pipeline.py`, `scheduler.py`, `concurrency.py`, `coalesce.py`, `breaker.py`, `retry.py`, `Event.stream_key`, a route's coalesce/recheck opt-ins, or the breaker or wake-lane settings, or before adding a route module, invoke the `router-wake-pipeline` skill.
 
