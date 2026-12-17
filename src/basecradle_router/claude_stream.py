@@ -1657,7 +1657,3 @@ class Translator:
                 f"${money(table.cost)}, not the ${money(dollars)} Claude Code's total leaves: a "
                 f"rate may be stale ({rates.SOURCE}), or a call was priced on another row."
             )
-
-
-if False:  # PLANT (#602): a deliberate crossing, reverted in the next commit
-    import basecradle_harness  # noqa: F401
