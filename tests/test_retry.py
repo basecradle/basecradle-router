@@ -78,6 +78,7 @@ def _event(*, at: datetime = START, source: str = "basecradle") -> Event:
         delivery_id=f"0192f3a4-5b6c-7d8e-9f01-{next(_ids):012x}",
         occurred_at=at,
         event_type="message.created",
+        timeline=TIMELINE,
     )
 
 
@@ -517,6 +518,29 @@ def test_the_file_round_trips_a_github_handoff(tmp_path: Path) -> None:
     restored: list[Event] = []
     RetrySchedule(path, resolve=lambda e: restored.append(e) or NOVA, now=lambda: START)
     assert restored == [handoff]
+
+
+def test_the_file_round_trips_a_platform_events_timeline(tmp_path: Path) -> None:
+    # A retried wake names its timeline as the first try did (#605), across a restart too.
+    path = str(tmp_path / "wake-retries.json")
+    event = _event()
+    RetrySchedule(path, arm=_Timers(), now=lambda: START).schedule(NOVA, event, WakeAttempt(1, 4))
+    restored: list[Event] = []
+    RetrySchedule(path, resolve=lambda e: restored.append(e) or NOVA, now=lambda: START)
+    assert restored == [event] and restored[0].timeline == TIMELINE
+
+
+def test_an_entry_written_before_the_timeline_was_kept_restores_with_none(tmp_path: Path) -> None:
+    path = tmp_path / "wake-retries.json"
+    RetrySchedule(str(path), arm=_Timers(), now=lambda: START).schedule(
+        NOVA, _event(), WakeAttempt(1, 4)
+    )
+    document = json.loads(path.read_text())
+    del document["retries"][0]["event"]["timeline"]
+    path.write_text(json.dumps(document))
+    restored: list[Event] = []
+    RetrySchedule(str(path), resolve=lambda e: restored.append(e) or NOVA, now=lambda: START)
+    assert len(restored) == 1 and restored[0].timeline is None
 
 
 def test_an_entry_whose_agent_is_gone_is_dropped_with_one_line(

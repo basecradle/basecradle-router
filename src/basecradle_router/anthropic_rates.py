@@ -61,7 +61,8 @@ _GEO_MULTIPLIERS: Mapping[str, float] = MappingProxyType({"": 1.0, "global": 1.0
 #: The one host these rates are the list price on.
 PRICED_HOST = "api.anthropic.com"
 
-#: The contract's ``cost_gap`` words this table can name (basecradle-harness ``docs/telemetry.md``).
+#: The contract's ``cost_gap`` words this table can name
+#: (``telemetry/contract.md`` → ``cost unpriced``).
 UNKNOWN_MODEL = "unknown_model"
 UNPRICED_TIER = "unpriced_tier"
 UNPRICED_HOST = "unpriced_host"

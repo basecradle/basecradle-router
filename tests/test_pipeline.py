@@ -1601,7 +1601,7 @@ def test_a_stopped_wake_writes_one_wake_stopped_warning_naming_the_signal(caplog
 
 
 def test_a_stopped_wake_paints_both_stop_lines_in_the_operators_choice_tier(caplog) -> None:
-    # basecradle-harness `docs/telemetry.md` → The Palette: a stop is an outcome an
+    # The telemetry contract's Colors (`telemetry/contract.md`): a stop is an outcome an
     # operator chose — yellow, never red — and the colour wraps the whole verdict token,
     # so a search for `event=wake_stopped` or `outcome=stopped` still matches the bytes.
     pipeline, _ = _pipeline(waker=_StoppedWaker(), clock=_FakeClock(step=2524.3))
@@ -1676,3 +1676,54 @@ def test_a_failed_wake_still_retries_and_still_fails_beside_the_stop() -> None:
     result = pipeline.handle("github", _github_request(delivery=DELIVERY_A))
     assert result.terminal is Outcome.FAILED
     assert len(waker.calls) == 3
+
+
+# --- every wake names its timeline (#605, the contract's "The Router") --------------------------
+
+
+def _timeline_lines(caplog, waker: _StubWaker) -> list[str]:
+    pipeline, _ = _basecradle_pipeline(waker)
+    with caplog.at_level("INFO", logger="basecradle_router"):
+        pipeline.handle("basecradle", _basecradle_request())
+    return [_uncoloured(r.getMessage()) for r in caplog.records]
+
+
+def _named(lines: list[str], token: str) -> list[str]:
+    return [line for line in lines if line.startswith(f"{token} ") or f" {token} " in line]
+
+
+def test_a_platform_wake_names_its_timeline_on_every_stage_from_normalize_and_its_bookends(
+    caplog,
+) -> None:
+    lines = _timeline_lines(caplog, _StubWaker())
+    named = f"timeline={TIMELINE_UUID}"
+    stages = [line for line in lines if line.startswith("stage=")]
+    known = [line for line in stages if not line.startswith(("stage=route ", "stage=verify "))]
+    assert [line.split(" ", 1)[0] for line in known] == [
+        "stage=normalize",
+        "stage=resolve",
+        "stage=lock",
+        "stage=wake",
+    ]
+    assert all(named in line.split() for line in known), known
+    for event in ("event=wake_start", "event=wake_end", "event=delivery_decision"):
+        assert _named(lines, event) and all(
+            named in line.split() for line in _named(lines, event)
+        ), event
+
+
+def test_a_retried_and_a_stopped_wake_name_their_timeline(caplog) -> None:
+    lines = _timeline_lines(caplog, _StoppedWaker(stop_on=2))
+    named = f"timeline={TIMELINE_UUID}"
+    for event in ("event=wake_retry", "event=wake_stopped"):
+        found = [line for line in lines if line.startswith(f"{event} ")]
+        assert found and all(named in line.split() for line in found), event
+
+
+def test_a_github_delivery_is_for_no_timeline_and_its_lines_name_none(caplog) -> None:
+    pipeline, _ = _pipeline()
+    with caplog.at_level("INFO", logger="basecradle_router"):
+        pipeline.handle("github", _github_request(delivery=DELIVERY_A))
+    lines = [r.getMessage() for r in caplog.records]
+    assert any("stage=wake " in line for line in lines)
+    assert not any("timeline=" in line for line in lines)

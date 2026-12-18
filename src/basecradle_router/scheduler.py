@@ -260,7 +260,11 @@ class WakeScheduler:
             logger.exception(
                 "wake run raised for %s (lane freed regardless)",
                 job.context.run(
-                    log_fields, agent=key, delivery=job.event.delivery_id, source=job.event.source
+                    log_fields,
+                    agent=key,
+                    delivery=job.event.delivery_id,
+                    source=job.event.source,
+                    timeline=job.event.timeline,
                 ),
             )
         finally:

@@ -44,6 +44,7 @@ def _wake_env(
     *,
     try_number: str = "",
     tries: str = "",
+    delivery: str = DELIVERY,
 ) -> dict[str, str]:
     home = tmp_path / "home"
     (home / ".config" / "basecradle").mkdir(parents=True)
@@ -51,7 +52,7 @@ def _wake_env(
     clone = tmp_path / "clone"
     clone.mkdir()
     proc = subprocess.run(
-        ["bash", "-c", _agent_script(), "wake-runner", str(clone), DELIVERY, attempt, attempts]
+        ["bash", "-c", _agent_script(), "wake-runner", str(clone), delivery, attempt, attempts]
         + [try_number, tries, "", "", "", "", "", shutil.which("env") or "/usr/bin/env", "-0"],
         capture_output=True,
         text=True,
@@ -132,3 +133,25 @@ def test_the_try_flag_is_parsed_strictly_and_a_probe_takes_only_one_of_one() -> 
     assert 'die "refusing: --probe takes only --try 1/1"' in text
     # Handed to the agent script in its own two positions, after the attempt's.
     assert '"$attempt" "$attempts" "$try_number" "$tries" "$scrub" "$stream_python"' in text
+
+
+# --- a stale value in agent.env never stands in for the router's none (#605) ---------------
+
+
+def test_a_stale_delivery_attempt_or_try_in_agent_env_is_unset_when_the_router_sends_none(
+    tmp_path: Path,
+) -> None:
+    # The builder's translator stamps every line with BASECRADLE_DELIVERY_ID: a leftover would
+    # put this run's spend under another delivery's id.
+    stale = "".join(
+        f"{name}={value}\n"
+        for name, value in (
+            (DELIVERY_ID_ENV, "0192f3a4-5b6c-7d8e-9f01-0000000001d0"),
+            (ATTEMPT_ENV, "3"),
+            (ATTEMPTS_ENV, "4"),
+            (TRY_ENV, "2"),
+            (TRIES_ENV, "3"),
+        )
+    )
+    env = _wake_env(tmp_path, "", "", agent_env=stale, delivery="")
+    assert not {DELIVERY_ID_ENV, ATTEMPT_ENV, ATTEMPTS_ENV, TRY_ENV, TRIES_ENV} & set(env)

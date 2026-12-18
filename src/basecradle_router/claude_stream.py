@@ -9,7 +9,7 @@ through a port any local account can write to under any name (basecradle/basecra
 
 **The interface is "a runtime's own structured output in, contract lines out."** Claude Code is
 the first runtime; a second runtime is a second module like this one, never a port.
-The lines are the contract's (basecradle-harness ``docs/telemetry.md``), rendered by the router's
+The lines are the telemetry contract's (``telemetry/contract.md``), rendered by the router's
 one renderer, :func:`basecradle_router.logfmt.log_fields`, and the final reply is written as prose
 exactly where the reply went before, each line led by ``> ``.
 
@@ -75,8 +75,9 @@ the stream captured for #481, Claude Code 2.1.325):
   ``is_error``, so a non-zero shell exit is ``outcome=error`` (the contract calls one ``ok``; the
   stream states no exit code but in text, and a verdict is never read off text). The stream shows
   the block before the permission decision, so a refused use has a start too, and its end is
-  ``reason=withheld`` (``permission_decision.decision=reject``, structural). A tool the vendor ran
-  inside a call (``executor=server``) has an end that stands alone, beside its call's.
+  ``reason=withheld`` (``permission_decision.decision=reject``, structural). A failed use writes one
+  end, a ``WARNING`` carrying its verdict and its bounded ``error`` together (#605). A tool the
+  vendor ran inside a call (``executor=server``) has an end that stands alone, beside its call's.
 - **A stop.** On a signal, each main-thread call still in flight is ended ``outcome=failed
   reason=stopped`` and each tool use still open ``outcome=error reason=stopped``, at WARNING, with
   no tokens and no cost, as the harness writes them. A subagent call a stop cuts short (no
@@ -139,7 +140,7 @@ from basecradle_router.logfmt import RECORD_BREAKS, bounded, log_fields
 #: The vendor that bills every call a Claude Code builder makes.
 PROVIDER = "anthropic"
 
-#: The contract's heads this translator writes (basecradle-harness ``docs/telemetry.md``): a start
+#: The contract's heads this translator writes (``telemetry/contract.md``): a start
 #: and an end for each model-call attempt and each tool use, and the once-per-gap unpriced note.
 LLM_START = "llm start"
 LLM_END = "llm end"
@@ -216,7 +217,7 @@ Sleep = Callable[[float], None]
 def fault_slug(status: object, *, no_response: bool = False) -> str:
     """The contract's ``reason`` for a failed attempt, from what the transport said.
 
-    basecradle-harness ``docs/telemetry.md`` → Fault Slugs, row for row: no HTTP answer is
+    The telemetry contract's Fault Slugs (``telemetry/contract.md``), row for row: no HTTP answer is
     ``transport``, and a wait that ran out with no answer (Claude Code's ``no_response``) is
     ``timeout``.
     """
@@ -245,6 +246,27 @@ CLOUD_SWITCHES = {
     "CLAUDE_CODE_USE_VERTEX": "vertex",
     "CLAUDE_CODE_USE_FOUNDRY": "foundry",
 }
+
+
+#: The environment variable the router hands a wake its delivery's id in (``wake-runner`` exports
+#: it; :data:`basecradle_router.wake.DELIVERY_ID_ENV` names it on the daemon's side). Spelled here
+#: rather than imported because the launcher loads this module with no access to the rest of the
+#: package; ``tests/test_claude_stream.py`` holds the two spellings together.
+DELIVERY_ID_ENV = "BASECRADLE_DELIVERY_ID"
+
+#: The contract's ``source`` for a real model call made to prove an agent still works (the
+#: contract's Health Checks): the NOC's one-off headless turn on a builder's key, translated by
+#: ``claude-stream-translate --health-check``.
+HEALTH_CHECK = "health_check"
+
+
+def delivery_of(environ: Mapping[str, str]) -> str | None:
+    """The router's delivery id for the wake this stream belongs to, or ``None`` if there is none.
+
+    A run no router started (a health check, a turn run by hand) has none, and its lines carry no
+    ``delivery``: the contract's word for that field is "absent when no router started it".
+    """
+    return environ.get(DELIVERY_ID_ENV, "").strip() or None
 
 
 def aimed_at(environ: Mapping[str, str]) -> str | None:
@@ -638,6 +660,13 @@ class Translator:
     decides whether the published rates are its price. ``home`` is Claude Code's state directory
     for the builder (:func:`claude_home`), where its subagent transcripts are read at the close;
     ``sleep`` is what the close-out waits with.
+
+    ``delivery`` is the router's id for the delivery that started the wake
+    (``BASECRADLE_DELIVERY_ID``, see :func:`delivery_of`), and ``source`` is
+    :data:`HEALTH_CHECK` for a turn the NOC runs to prove the builder still works. Every
+    contract line this translator writes carries both when they are set (:meth:`_whose`), so one
+    search for a delivery's id finds its whole run, and a health check's spend is never read as a
+    wake's.
     """
 
     write: Write
@@ -645,6 +674,8 @@ class Translator:
     base_url: str | None = None
     home: str | None = None
     sleep: Sleep = time.sleep
+    delivery: str | None = None
+    source: str | None = None
 
     model: str | None = None
     version: str | None = None
@@ -1064,13 +1095,23 @@ class Translator:
         self._gaps.add(key)
         self.write(
             f"WARNING {UNPRICED_HEAD} "
-            + log_fields(provider=PROVIDER, model=model, charge=charge, reason=reason)
+            + log_fields(
+                provider=PROVIDER, model=model, **self._whose(), charge=charge, reason=reason
+            )
         )
 
     def _quote(self, text: str) -> None:
         """Write model-written ``text`` as :func:`quoted` prose, never where a head can stand."""
         for line in quoted(text):
             self.write(line)
+
+    def _whose(self) -> dict[str, str | None]:
+        """The fields that say whose run a contract line belongs to: its delivery, its source.
+
+        Written by every head this translator writes, through its four writers and
+        :meth:`_unpriced`, so no line can be the one a search for the delivery misses.
+        """
+        return {"delivery": self.delivery, "source": self.source}
 
     def _new_call(self) -> str:
         """A fresh ``call=``: the one place one is minted, from the wake's one counter."""
@@ -1084,7 +1125,7 @@ class Translator:
         call = self._new_call()
         self.write(
             f"INFO {LLM_START} "
-            + log_fields(provider=PROVIDER, purpose="main", model=model, call=call)
+            + log_fields(provider=PROVIDER, purpose="main", model=model, **self._whose(), call=call)
         )
         return call
 
@@ -1093,7 +1134,13 @@ class Translator:
         generation_id = fields.pop("generation_id", None)
         self.write(
             f"{level} {LLM_END} "
-            + log_fields(provider=PROVIDER, **fields, call=call, generation_id=generation_id)
+            + log_fields(
+                provider=PROVIDER,
+                **fields,
+                **self._whose(),
+                call=call,
+                generation_id=generation_id,
+            )
         )
 
     def _tool_start(self, name: str, at: datetime | None, now: float) -> _ToolUse:
@@ -1104,14 +1151,18 @@ class Translator:
         """
         executor = "mcp" if name.startswith("mcp__") else "harness"
         call = self._new_call()
-        self.write(f"INFO {TOOL_START} " + log_fields(name=name, executor=executor, call=call))
+        self.write(
+            f"INFO {TOOL_START} "
+            + log_fields(name=name, executor=executor, **self._whose(), call=call)
+        )
         return _ToolUse(call=call, name=name, executor=executor, at=at, arrived=now)
 
     def _tool(self, level: str, call: str, **fields: object) -> None:
         """A ``tool end``: ``call`` goes after every other field and before ``generation_id``."""
         generation_id = fields.pop("generation_id", None)
         self.write(
-            f"{level} {TOOL_END} " + log_fields(**fields, call=call, generation_id=generation_id)
+            f"{level} {TOOL_END} "
+            + log_fields(**fields, **self._whose(), call=call, generation_id=generation_id)
         )
 
     def _call_ended(self, call: _Call, now: float) -> None:
@@ -1444,25 +1495,24 @@ class Translator:
             took = (at - use.at).total_seconds()
         else:
             took = now - use.arrived
+        level, error = "INFO", None
         if decision == "reject":
             outcome, reason = "error", "withheld"
         elif block.get("is_error") is True:
             outcome, reason = "error", "tool_error"
+            level, error = "WARNING", bounded(_text(block.get("content")))
         else:
             outcome, reason = "ok", None
         self._tool(
-            "INFO",
+            level,
             use.call,
             name=use.name,
             executor=use.executor,
             duration=seconds(took),
             outcome=outcome,
             reason=reason,
+            error=error,
         )
-        if reason == "tool_error":
-            error = bounded(_text(block.get("content")))
-            if error:
-                self._tool("WARNING", use.call, name=use.name, error=error)
 
     # --- the end -------------------------------------------------------------------------------
 

@@ -195,6 +195,12 @@ class Event:
     decision the core makes about this delivery *later* — coalesced, or dropped at
     dispatch — is logged in the same vocabulary as the route's own first decision line
     about it, rather than as a line that names everything but what arrived.
+
+    ``timeline`` is the uuid of the BaseCradle timeline the delivery is for, stamped by a
+    route whose source has one. The core never reasons over it: every line about the
+    delivery carries it (the telemetry contract's "a line about a delivery for a timeline
+    carries ``timeline``"), so a wake reads off its timeline as it reads off its delivery. A
+    delivery from GitHub is for none, and ``None`` writes nothing.
     """
 
     source: str
@@ -205,6 +211,7 @@ class Event:
     origin: IssueRef | None = None
     occurred_at: datetime | None = None
     event_type: str | None = None
+    timeline: str | None = None
 
     def __post_init__(self) -> None:
         _require(self.source, "Event.source")
@@ -227,6 +234,8 @@ class Event:
             )
         if self.event_type is not None:
             _require(self.event_type, "Event.event_type")
+        if self.timeline is not None:
+            _require(self.timeline, "Event.timeline")
 
     @property
     def synthetic(self) -> bool:
