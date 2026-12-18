@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import ClassVar, Protocol, runtime_checkable
 
+from basecradle_router.handling import HANDLING_DIR
 from basecradle_router.logfmt import log_fields
 from basecradle_router.marker import is_marker, redact
 from basecradle_router.models import Agent, Event, WakeKind
@@ -58,6 +59,13 @@ ATTEMPTS_ENV = "BASECRADLE_WAKE_ATTEMPTS"
 #: never tried again at once, so for it the attempt pair, not this one, says what follows.
 TRY_ENV = "BASECRADLE_WAKE_TRY"
 TRIES_ENV = "BASECRADLE_WAKE_TRIES"
+
+#: The directory holding the handling instructions deliveries carried, one ``<item uuid>.json``
+#: per item (#609, :mod:`basecradle_router.handling`). A BaseCradle Harness wake looks up each
+#: item it answers there, whatever delivery started it. Set on every real wake of a BaseCradle
+#: Harness agent and on no other: a Claude Code Harness builder is woken by GitHub, whose
+#: deliveries carry none.
+HANDLING_DIR_ENV = "BASECRADLE_HANDLING_DIR"
 
 #: The exit status a wake gives when it gave up for a temporary reason: a vendor's rate
 #: limit, a vendor that is down, a dropped connection. ``EX_TEMPFAIL`` from
@@ -399,8 +407,9 @@ class SubprocessWaker:
     The child's environment is the provider's, plus the variables the *router*
     contributes, all of them position and none of them authority: :data:`DELIVERY_ID_ENV`,
     :data:`ATTEMPT_ENV` and :data:`ATTEMPTS_ENV` when the wake has an attempt (#527), and
-    :data:`TRY_ENV` and :data:`TRIES_ENV` on every wake (#533). None carries a secret; the
-    provider still owns everything that does.
+    :data:`TRY_ENV` and :data:`TRIES_ENV` on every wake (#533), and :data:`HANDLING_DIR_ENV`
+    for a BaseCradle Harness agent (#609). None carries a secret; the provider still owns
+    everything that does.
     """
 
     runner: Runner = _run_subprocess
@@ -419,6 +428,8 @@ class SubprocessWaker:
             env[ATTEMPTS_ENV] = str(attempt.of)
         env[TRY_ENV] = str(quick_try.number)
         env[TRIES_ENV] = str(quick_try.of)
+        if agent.wake_kind is WakeKind.HARNESS:
+            env[HANDLING_DIR_ENV] = HANDLING_DIR
         return WakeInvocation(
             argv=wake_command(agent, event),
             cwd=agent.clone_path,
@@ -498,7 +509,8 @@ class HomeServerWaker:
     retried and never launches anything that could read it. ``--try N/M`` rides beside it,
     exported as :data:`TRY_ENV` and :data:`TRIES_ENV` (#533), and every wake carries it, a
     probe at ``1/1``: the wrapper refuses a probe any other, since a probe is never tried
-    again.
+    again. :data:`HANDLING_DIR_ENV` takes no flag: the wrapper names the directory itself, for a
+    BaseCradle Harness agent's real wake, so nothing the router sends can point a wake elsewhere.
 
     **A synthetic probe takes the wrapper's ``--probe`` mode instead of a command.**
     The wrapper then performs every step a real wake performs — validate the request

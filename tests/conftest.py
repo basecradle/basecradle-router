@@ -23,6 +23,15 @@ def _forbid_live_http(monkeypatch) -> None:
     monkeypatch.setattr(urllib.request, "urlopen", _no_network)
 
 
+@pytest.fixture(autouse=True)
+def _no_handling_dir(monkeypatch) -> None:
+    """No test reaches the box's handling directory (#609), whose path is fixed, not configured.
+
+    An app a test builds keeps no record unless the test points it at its own ``tmp_path``.
+    """
+    monkeypatch.setattr("basecradle_router.app.HANDLING_DIR", None)
+
+
 #: The NOC's head position, byte for byte as basecradle-noc spells it
 #: (`src/basecradle_noc/observability/spec.py`, `RECORD_PREFIX` + `STRUCTURED_LINE` +
 #: `HEAD_POSITION`; `docs/observability.md` §5p, basecradle-noc#1518). A line the NOC counts as a

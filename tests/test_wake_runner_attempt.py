@@ -22,7 +22,15 @@ from pathlib import Path
 
 import pytest
 
-from basecradle_router.wake import ATTEMPT_ENV, ATTEMPTS_ENV, DELIVERY_ID_ENV, TRIES_ENV, TRY_ENV
+from basecradle_router.handling import HANDLING_DIR
+from basecradle_router.wake import (
+    ATTEMPT_ENV,
+    ATTEMPTS_ENV,
+    DELIVERY_ID_ENV,
+    HANDLING_DIR_ENV,
+    TRIES_ENV,
+    TRY_ENV,
+)
 
 WAKE_RUNNER = Path(__file__).resolve().parents[1] / "deploy" / "bin" / "wake-runner"
 DELIVERY = "0192f3a4-5b6c-7d8e-9f01-23456789abcd"
@@ -45,6 +53,7 @@ def _wake_env(
     try_number: str = "",
     tries: str = "",
     delivery: str = DELIVERY,
+    handling_dir: str = "",
 ) -> dict[str, str]:
     home = tmp_path / "home"
     (home / ".config" / "basecradle").mkdir(parents=True)
@@ -53,7 +62,18 @@ def _wake_env(
     clone.mkdir()
     proc = subprocess.run(
         ["bash", "-c", _agent_script(), "wake-runner", str(clone), delivery, attempt, attempts]
-        + [try_number, tries, "", "", "", "", "", shutil.which("env") or "/usr/bin/env", "-0"],
+        + [
+            try_number,
+            tries,
+            handling_dir,
+            "",
+            "",
+            "",
+            "",
+            "",
+            shutil.which("env") or "/usr/bin/env",
+            "-0",
+        ],
         capture_output=True,
         text=True,
         env={"PATH": "/usr/bin:/bin", "HOME": str(home)},
@@ -132,7 +152,7 @@ def test_the_try_flag_is_parsed_strictly_and_a_probe_takes_only_one_of_one() -> 
     assert "[[ -z $try_number || $try_number/$tries == 1/1 ]] ||" in text
     assert 'die "refusing: --probe takes only --try 1/1"' in text
     # Handed to the agent script in its own two positions, after the attempt's.
-    assert '"$attempt" "$attempts" "$try_number" "$tries" "$scrub" "$stream_python"' in text
+    assert '"$attempt" "$attempts" "$try_number" "$tries" "$handling_dir" "$scrub"' in text
 
 
 # --- a stale value in agent.env never stands in for the router's none (#605) ---------------
@@ -155,3 +175,37 @@ def test_a_stale_delivery_attempt_or_try_in_agent_env_is_unset_when_the_router_s
     )
     env = _wake_env(tmp_path, "", "", agent_env=stale, delivery="")
     assert not {DELIVERY_ID_ENV, ATTEMPT_ENV, ATTEMPTS_ENV, TRY_ENV, TRIES_ENV} & set(env)
+
+
+# --- where the handling instructions are kept (#609) ----------------------------------------------
+
+
+def test_the_wake_is_told_the_handling_directory_and_the_router_wins(tmp_path: Path) -> None:
+    env = _wake_env(
+        tmp_path,
+        "2",
+        "4",
+        agent_env=f"{HANDLING_DIR_ENV}=/home/nova/mine\n",
+        try_number="1",
+        tries="3",
+        handling_dir=HANDLING_DIR,
+    )
+    assert env[HANDLING_DIR_ENV] == HANDLING_DIR
+    assert env[ATTEMPT_ENV] == "2" and env[TRY_ENV] == "1"
+
+
+def test_a_wake_with_no_handling_directory_has_none_set(tmp_path: Path) -> None:
+    env = _wake_env(tmp_path, "1", "4", agent_env=f"{HANDLING_DIR_ENV}=/home/nova/mine\n")
+    assert HANDLING_DIR_ENV not in env
+
+
+def test_only_a_basecradle_harness_agents_real_wake_is_given_the_directory() -> None:
+    text = WAKE_RUNNER.read_text()
+    harness = re.search(r"^harness\)\n(.*?)^\t;;\n", text, re.S | re.M)
+    assert harness
+    assert "[[ -n $probe ]] || handling_dir=$HANDLING_DIR\n" in harness.group(1)
+    # Cleared with the other flags, set there, and nowhere else: never from the caller's argv.
+    assert re.findall(r"\bhandling_dir=\S*", text) == [
+        'handling_dir=""',
+        "handling_dir=$HANDLING_DIR",
+    ]

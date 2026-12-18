@@ -11,9 +11,11 @@ import subprocess
 import pytest
 
 from basecradle_router import wake as wake_module
+from basecradle_router.handling import HANDLING_DIR
 from basecradle_router.models import Agent, Event, EventKind, IssueRef, Recipient, WakeKind
 from basecradle_router.wake import (
     DELIVERY_ID_ENV,
+    HANDLING_DIR_ENV,
     TRIES_ENV,
     TRY_ENV,
     WAKE_RUNNER,
@@ -118,6 +120,8 @@ def test_wake_assembles_the_harness_command_for_a_harness_agent() -> None:
     )
     assert runner.invocation.cwd == "/home/orion/harness"
     assert runner.invocation.run_as_user == "orion"
+    # And only a BaseCradle Harness agent is told where its items' handling is kept (#609).
+    assert runner.invocation.env[HANDLING_DIR_ENV] == HANDLING_DIR
 
 
 def test_env_provider_receives_the_agent() -> None:

@@ -251,6 +251,7 @@ def test_the_wake_environment_on_the_page_is_what_the_router_sets() -> None:
         wake.ATTEMPTS_ENV,
         wake.TRY_ENV,
         wake.TRIES_ENV,
+        wake.HANDLING_DIR_ENV,
     }
     runner = (ROOT / "deploy" / "bin" / "wake-runner").read_text()
     exported = set(re.findall(r"^\s*export (BASECRADLE_[A-Z_]+)=", runner, re.M))

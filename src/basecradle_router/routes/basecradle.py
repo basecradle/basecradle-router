@@ -77,8 +77,8 @@ from types import MappingProxyType
 from typing import Any
 
 from basecradle_router.config import ENV_PREFIX, ConfigError, route_secret_var
-from basecradle_router.logfmt import log_fields
-from basecradle_router.models import Agent, Event, EventKind, Recipient
+from basecradle_router.logfmt import bounded, log_fields
+from basecradle_router.models import Agent, Event, EventKind, Handling, Recipient, is_uuid
 from basecradle_router.routes.base import (
     DeliveryDecision,
     InboundRequest,
@@ -129,15 +129,6 @@ SHARED_FALLBACK_VAR = f"{ENV_PREFIX}{ROUTE_NAME.upper()}_SHARED_SECRET_FALLBACK"
 #: not literals sprinkled through the branches.
 KEY_PATH_RECIPIENT = "recipient"
 KEY_PATH_FALLBACK = "fallback"
-
-#: A ``recipient_uuid`` read out of a **not-yet-verified** body is only used if it is
-#: uuid-shaped. It reaches a dict lookup (harmless whatever it is) and a journal line
-#: (not harmless: an attacker-controlled string with newlines or ANSI escapes would be
-#: forging log records), so the shape check is what makes the pre-verification parse
-#: safe to act on at all.
-_RECIPIENT_UUID_RE = re.compile(
-    r"\A[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\Z"
-)
 
 # The platform's full event catalog is eleven events (BaseCradle ``docs/api.md`` →
 # "Event Catalog"); the router wakes the recipient agent's harness for an explicit
@@ -525,6 +516,7 @@ class BasecradleRoute:
                 occurred_at=parse_timestamp(data.get("occurred_at")),
                 event_type=event_type,
                 timeline=timeline_uuid,
+                handling=_handling(data, delivery_id, timeline_uuid),
             )
         except ValueError as exc:
             raise PayloadError(f"malformed basecradle payload: {exc}") from exc
@@ -537,6 +529,36 @@ class BasecradleRoute:
             timeline=timeline_uuid,
         )
         return event
+
+
+def _handling(data: dict[str, Any], delivery_id: str, timeline_uuid: str) -> Handling | None:
+    """The handling instructions a **verified** delivery carries for its item, or ``None`` (#609).
+
+    Almost every delivery carries none. One whose instructions are not an object, or whose item
+    has no uuid to keep them under, is logged and carries none either: the message still wakes
+    its agent as any message does. Nothing here reads a key of the instructions.
+    """
+    if "handling" not in data:
+        return None
+    resource = data.get("resource")
+    item = resource.get("uuid") if isinstance(resource, dict) else None
+    if not isinstance(data["handling"], dict):
+        reason = "not_an_object"
+    elif not is_uuid(item):
+        reason = "bad_item"
+    else:
+        return Handling(item=item, instructions=data["handling"])
+    logger.warning(
+        "event=handling_refused %s",
+        log_fields(
+            delivery=delivery_id,
+            source=ROUTE_NAME,
+            timeline=timeline_uuid,
+            reason=reason,
+            detail=bounded(f"resource.uuid is {item!r}") if reason == "bad_item" else None,
+        ),
+    )
+    return None
 
 
 def _recipient_hint(body: bytes) -> str | None:
@@ -571,9 +593,11 @@ def _recipient_hint(body: bytes) -> str | None:
         # what a valid signature means; the worst it can do is fall back.
         return None
     value = data.get("recipient_uuid")
-    if not isinstance(value, str) or not _RECIPIENT_UUID_RE.match(value):
-        return None
-    return value
+    # Used only if it is uuid-shaped. It reaches a dict lookup (harmless whatever it is) and a
+    # journal line (not harmless: an attacker-controlled string with newlines or ANSI escapes
+    # would be forging log records), so the shape check is what makes this pre-verification
+    # parse safe to act on at all.
+    return value if is_uuid(value) else None
 
 
 def _text(obj: dict[str, Any], key: str, label: str) -> str:

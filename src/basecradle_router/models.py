@@ -16,9 +16,11 @@ knowing any source's specifics, and an :class:`Agent` carries a stable ``key``
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import re
+from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
+from typing import Any
 
 from basecradle_router.marker import nonce_of, redact
 
@@ -60,17 +62,27 @@ class WakeKind(Enum):
     HARNESS = "harness"
 
 
-def _require(value: str, field: str) -> str:
+_UUID_RE = re.compile(
+    r"\A[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\Z"
+)
+
+
+def is_uuid(value: object) -> bool:
+    """Whether ``value`` is a uuid-shaped string, and so safe in a log line or a file name."""
+    return isinstance(value, str) and _UUID_RE.match(value) is not None
+
+
+def _require(value: str, name: str) -> str:
     if not isinstance(value, str) or not value.strip():
-        raise ValueError(f"{field} must be a non-empty string")
+        raise ValueError(f"{name} must be a non-empty string")
     return value
 
 
-def _require_repo(value: str, field: str) -> str:
-    _require(value, field)
+def _require_repo(value: str, label: str) -> str:
+    _require(value, label)
     owner, _, name = value.partition("/")
     if not owner or not name or "/" in name:
-        raise ValueError(f"{field} must be 'owner/name', got {value!r}")
+        raise ValueError(f"{label} must be 'owner/name', got {value!r}")
     return value
 
 
@@ -172,6 +184,26 @@ class Agent:
 
 
 @dataclass(frozen=True, slots=True)
+class Handling:
+    """The handling instructions a delivery carried for its item (#609).
+
+    ``item`` is the uuid of the one thing the instructions are about, and ``instructions`` the
+    object exactly as it was delivered. The router carries it and reads no key of it. The item
+    becomes a file name (:mod:`basecradle_router.handling`), so one that is not uuid-shaped
+    cannot be built.
+    """
+
+    item: str
+    instructions: dict[str, Any]
+
+    def __post_init__(self) -> None:
+        if not is_uuid(self.item):
+            raise ValueError("Handling.item must be a uuid")
+        if not isinstance(self.instructions, dict):
+            raise ValueError("Handling.instructions must be an object")
+
+
+@dataclass(frozen=True, slots=True)
 class Event:
     """A normalized, source-agnostic event: wake ``recipient``'s agent.
 
@@ -201,6 +233,10 @@ class Event:
     delivery carries it (the telemetry contract's "a line about a delivery for a timeline
     carries ``timeline``"), so a wake reads off its timeline as it reads off its delivery. A
     delivery from GitHub is for none, and ``None`` writes nothing.
+
+    ``handling`` is the handling instructions the delivery carried, or ``None`` for almost
+    every one. The core keeps them by item the moment the delivery is accepted, so nothing
+    after that reads them here, and a retry written to disk does not repeat them.
     """
 
     source: str
@@ -212,6 +248,8 @@ class Event:
     occurred_at: datetime | None = None
     event_type: str | None = None
     timeline: str | None = None
+    # Out of the hash: it holds a dict, and an event without one hashes as it always did.
+    handling: Handling | None = field(default=None, hash=False)
 
     def __post_init__(self) -> None:
         _require(self.source, "Event.source")
@@ -236,6 +274,8 @@ class Event:
             _require(self.event_type, "Event.event_type")
         if self.timeline is not None:
             _require(self.timeline, "Event.timeline")
+        if self.handling is not None and not isinstance(self.handling, Handling):
+            raise ValueError(f"Event.handling must be a Handling or None, got {self.handling!r}")
 
     @property
     def synthetic(self) -> bool:
