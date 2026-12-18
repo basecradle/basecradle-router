@@ -334,7 +334,7 @@ The products are the **BaseCradle Harness** (`basecradle-harness`), the **router
 |---|---|---|
 | `llm start` | BaseCradle Harness, router | |
 | `llm end` | BaseCradle Harness, router | NOC |
-| `tool start` | BaseCradle Harness, router | |
+| `tool start` | BaseCradle Harness | |
 | `tool end` | BaseCradle Harness, router | NOC |
 | `cost unpriced` | BaseCradle Harness, router | |
 | `wake start` | BaseCradle Harness | capital |
