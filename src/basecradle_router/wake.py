@@ -62,9 +62,9 @@ TRIES_ENV = "BASECRADLE_WAKE_TRIES"
 
 #: The directory holding the handling instructions this agent's deliveries carried, one
 #: ``<item uuid>.json`` per item (#609, :mod:`basecradle_router.handling`). A BaseCradle
-#: Harness wake looks up each item it answers there, whatever delivery started it. Set on every real wake of a BaseCradle
-#: Harness agent and on no other: a Claude Code Harness builder is woken by GitHub, whose
-#: deliveries carry none.
+#: Harness wake looks up each item it answers there, whatever delivery started it. Set on every
+#: real wake of a BaseCradle Harness agent and on no other: a Claude Code Harness builder is
+#: woken by GitHub, whose deliveries carry none.
 HANDLING_DIR_ENV = "BASECRADLE_HANDLING_DIR"
 
 #: The exit status a wake gives when it gave up for a temporary reason: a vendor's rate

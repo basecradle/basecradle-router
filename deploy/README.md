@@ -1115,14 +1115,15 @@ wake and understands none of them:** it reads no key, and they change nothing ab
 
 - **Kept by item, on receipt.** When a delivery in the actionable set verifies and carries a `handling`
   object, the daemon writes that object to `/var/lib/basecradle-router/handling/<os_user>/<item uuid>.json`
-  (the recipient agent, and the delivery's `resource.uuid`) before anything decides whether the delivery wakes, waits or is collapsed.
+  (the recipient agent, and the delivery's `resource.uuid`) before anything decides whether the delivery
+  wakes, waits or is collapsed.
   By item because a BaseCradle Harness wake answers every unseen item on its timeline, whichever delivery
   started it.
 - **Each agent has its own directory.** A delivery is signed with its recipient's own Integration Signing
   Key, which proves it is for that recipient and nothing about the item it names. Kept apart, one agent's key
   can never put instructions in front of another agent.
-- **The wake is told where.** `wake-runner` exports the agent's own directory as **`BASECRADLE_HANDLING_DIR`** to every
-  real wake of a BaseCradle Harness agent, after `agent.env`, so the router's value wins. The path is fixed
+- **The wake is told where.** `wake-runner` exports the agent's own directory as
+  **`BASECRADLE_HANDLING_DIR`** to every real wake of a BaseCradle Harness agent, after `agent.env`, so the router's value wins. The path is fixed
   in `wake-runner` and in the daemon alike, with no setting, so the two cannot disagree. An agent that was
   never sent any has no directory there, which means what a missing file means: none. A Claude Code Harness
   builder is woken by GitHub and gets none, and neither does a probe.
