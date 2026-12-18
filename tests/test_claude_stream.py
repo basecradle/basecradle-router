@@ -38,23 +38,26 @@ FIXTURES = Path(__file__).parent / "fixtures" / "claude_stream"
 TRANSCRIPTS = FIXTURES / "transcripts"
 TICK = 0.25
 
-#: The contract's fields per head (basecradle-harness ``docs/telemetry.md``), as far as this
+#: The contract's fields per head (``telemetry/contract.md``), as far as this
 #: translator can fill them. A field outside these is a contract change, never a translator's.
 LLM_FIELDS = {
     "provider", "purpose", "kind", "endpoint", "residency", "model", "duration", "tokens_in",
     "tokens_out", "tokens_total", "cached_tokens", "cache_write_tokens", "tokens_reasoning",
     "cost", "cost_basis", "cost_gap", "outcome", "category", "attempt", "reason", "detail",
-    "retry_after", "next_in", "call", "generation_id",
+    "retry_after", "next_in", "delivery", "source", "call", "generation_id",
 }  # fmt: skip
 TOOL_FIELDS = {
     "name", "executor", "provider", "kind", "model", "count", "duration", "outcome", "reason",
-    "error", "cost", "cost_basis", "cost_gap", "call", "generation_id",
+    "error", "cost", "cost_basis", "cost_gap", "delivery", "source", "call", "generation_id",
 }  # fmt: skip
 #: A start names the work and where it sits, and nothing more (the contract's head tables): never
 #: what it was asked to do, never a figure, never a verdict.
-LLM_START_FIELDS = {"provider", "purpose", "model", "call"}
-TOOL_START_FIELDS = {"name", "executor", "call"}
-UNPRICED_FIELDS = {"provider", "model", "charge", "reason"}
+LLM_START_FIELDS = {"provider", "purpose", "model", "delivery", "source", "call"}
+TOOL_START_FIELDS = {"name", "executor", "delivery", "source", "call"}
+UNPRICED_FIELDS = {"provider", "model", "delivery", "source", "charge", "reason"}
+
+#: A delivery id as the router mints one (a UUIDv7), fabricated.
+DELIVERY = "019e7750-66ee-7f53-829f-13a8a710b6da"
 HEADS = {
     LLM_START: LLM_START_FIELDS,
     LLM_END: LLM_FIELDS,
@@ -79,6 +82,8 @@ def translate(
     stopped_by: str | None = None,
     base_url: str | None = None,
     home: Path | None = None,
+    delivery: str | None = None,
+    source: str | None = None,
 ) -> list[str]:
     ticks = itertools.count()
     out: list[str] = []
@@ -88,6 +93,8 @@ def translate(
         base_url=base_url,
         home=str(home) if home is not None else None,
         sleep=lambda _seconds: None,
+        delivery=delivery,
+        source=source,
     )
     for line in lines:
         translator.feed(line)
@@ -147,12 +154,44 @@ def test_the_fixtures_are_all_here() -> None:
 
 @pytest.mark.parametrize("name", ALL)
 def test_every_structured_line_is_a_contract_head_with_contract_fields(name: str) -> None:
-    for line in run(name):
+    for line in run(name, delivery=DELIVERY, source=cs.HEALTH_CHECK):
         match = STRUCTURED.match(line)
         if match is None:
             continue
         head = match.group(2)
         assert set(fields(line)) <= HEADS[head], (head, set(fields(line)) - HEADS[head])
+
+
+@pytest.mark.parametrize("name", ALL)
+def test_every_contract_line_says_whose_run_it_is(name: str) -> None:
+    # #605: every start and end, and every unpriced note, carries the delivery, so one search
+    # for its id finds the run; a health check's carries its source. Unset, neither is written.
+    marked = [line for line in run(name, delivery=DELIVERY, source="x") if STRUCTURED.match(line)]
+    assert marked
+    for line in marked:
+        assert fields(line)["delivery"] == DELIVERY and fields(line)["source"] == "x", line
+    for line in run(name):
+        if STRUCTURED.match(line):
+            assert not {"delivery", "source"} & set(fields(line)), line
+
+
+def test_a_wakes_unpriced_note_carries_its_delivery() -> None:
+    out = run("subagent", delivery=DELIVERY)
+    assert [line for line in out if line.startswith("WARNING cost unpriced ")] == [
+        "WARNING cost unpriced provider=anthropic model=claude-opus-5-5"
+        f" delivery={DELIVERY} charge=tokens reason=not_reported"
+    ]
+
+
+def test_a_failed_tool_writes_one_end_with_its_verdict_and_its_text() -> None:
+    ends = [line for line in run("tools") if headed(line, TOOL_END)]
+    failed = [line for line in ends if "reason=tool_error" in line]
+    assert len(failed) == 1
+    assert failed[0].startswith("WARNING tool end name=Bash ")
+    assert fields(failed[0])["outcome"] == "error" and "error" in fields(failed[0])
+    assert [fields(line)["call"] for line in ends] == sorted(
+        {fields(line)["call"] for line in ends}, key=int
+    )  # one end per call, never a second line under it
 
 
 @pytest.mark.parametrize("name", ALL)
@@ -242,7 +281,7 @@ def test_a_wakes_lines_add_up_to_claude_codes_stated_total_to_the_last_digit(nam
 def test_a_tool_run_renders_the_contract_lines() -> None:
     # A call starts at its `requesting` and ends at its `message_stop`; a tool use starts at its
     # `tool_use` block, which arrives while its call is still streaming, and ends at its result.
-    # A tool that errors ends `tool_error`, its WARNING companion under the same call; the refused
+    # A tool that errors writes one end, a WARNING with its verdict and its text (#605); the refused
     # Write has a start, because the stream shows the block before the permission decision.
     assert run("tools") == [
         "INFO llm start provider=anthropic purpose=main model=claude-opus-5-5 call=1",
@@ -258,9 +297,8 @@ def test_a_tool_run_renders_the_contract_lines() -> None:
         " duration=3.00s tokens_in=27160 tokens_out=85 tokens_total=27245 cached_tokens=27038"
         " cache_write_tokens=120 tokens_reasoning=0 cost=0.0080756 cost_basis=computed"
         " outcome=ok call=3 generation_id=req_011FabNova01Call0002",
-        "INFO tool end name=Bash executor=harness duration=0.05s outcome=error reason=tool_error"
-        " call=4",
-        'WARNING tool end name=Bash error="Exit code 2 ls: cannot access'
+        "WARNING tool end name=Bash executor=harness duration=0.05s outcome=error"
+        ' reason=tool_error error="Exit code 2 ls: cannot access'
         " '/home/basecradle-nova-ai/clone/missing': No such file or directory\" call=4",
         "INFO llm start provider=anthropic purpose=main model=claude-opus-5-5 call=5",
         "INFO tool start name=Write executor=harness call=6",
@@ -1701,8 +1739,8 @@ def _pairs(out: list[str]) -> tuple[dict[str, str], dict[str, str], list[str]]:
     """Every start and end by its ``call=``, held to rule 1 on the way, and the ends left alone.
 
     Returns the starts with no end, the ends with no start (an end that stands alone), and the
-    starts' calls in order. Each start's call is its own, each end's call is its own (the WARNING
-    companion of a tool end shares its end's, after it, and is no end), an end follows its start
+    starts' calls in order. Each start's call is its own, each end's call is its own (a failed
+    tool writes one end, never a companion line under the same call), an end follows its start
     under the matching head, and every call is minted from one counter, so they appear in order.
     """
     starts: dict[str, str] = {}
@@ -1718,9 +1756,6 @@ def _pairs(out: list[str]) -> tuple[dict[str, str], dict[str, str], list[str]]:
         found = fields(line)
         call = found["call"]
         assert re.fullmatch(r"[1-9][0-9]*", call), line  # short: a decimal token
-        if head == TOOL_END and "error" in found:
-            assert ends.get(call, alone.get(call, "")).startswith("INFO tool end "), line
-            continue
         if head in (LLM_START, TOOL_START):
             assert call not in starts and call not in ends and call not in alone, line
             starts[call] = line
@@ -1785,7 +1820,7 @@ def test_a_start_never_says_what_the_step_was_asked_to_do() -> None:
                 if block.get("type") == "tool_use":
                     block["input"] = {"command": asked, "description": asked, "query": asked}
 
-    out = translate(rewrite("tools", forge))
+    out = translate(rewrite("tools", forge), delivery=DELIVERY, source=cs.HEALTH_CHECK)
     starts = [line for line in out if headed(line, LLM_START) or headed(line, TOOL_START)]
     assert len(starts) == 7
     for line in starts:

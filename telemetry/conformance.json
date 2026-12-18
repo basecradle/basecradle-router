@@ -1,0 +1,357 @@
+{
+  "cases": [
+    {
+      "name": "the fleet witness (quote swap, backslashes, newline, ESC, C1)",
+      "kind": "value",
+      "input": "upstream said \" stage=wake outcome=failed duration=99999.0s\nit's C:\\path\\x\u001b[31m red\u0085end",
+      "expected": "\"upstream said ' stage=wake outcome=failed duration=99999.0s it's C:\\path\\x [31m red end\""
+    },
+    {
+      "name": "control character U+0000 is one space",
+      "kind": "value",
+      "input": "before\u0000after",
+      "expected": "\"before after\""
+    },
+    {
+      "name": "control character U+0007 is one space",
+      "kind": "value",
+      "input": "before\u0007after",
+      "expected": "\"before after\""
+    },
+    {
+      "name": "control character U+001B is one space",
+      "kind": "value",
+      "input": "before\u001bafter",
+      "expected": "\"before after\""
+    },
+    {
+      "name": "control character U+007F is one space",
+      "kind": "value",
+      "input": "before\u007fafter",
+      "expected": "\"before after\""
+    },
+    {
+      "name": "control character U+0080 is one space",
+      "kind": "value",
+      "input": "before\u0080after",
+      "expected": "\"before after\""
+    },
+    {
+      "name": "control character U+0085 is one space",
+      "kind": "value",
+      "input": "before\u0085after",
+      "expected": "\"before after\""
+    },
+    {
+      "name": "control character U+009B is one space",
+      "kind": "value",
+      "input": "before\u009bafter",
+      "expected": "\"before after\""
+    },
+    {
+      "name": "control character U+009F is one space",
+      "kind": "value",
+      "input": "before\u009fafter",
+      "expected": "\"before after\""
+    },
+    {
+      "name": "a run of control characters and whitespace is one space, trimmed",
+      "kind": "value",
+      "input": "\u001b\u0000 a\u001b\u001b\n\u0085 b \u007f",
+      "expected": "\"a b\""
+    },
+    {
+      "name": "an apostrophe with a space is quoted, never escaped",
+      "kind": "value",
+      "input": "it's done",
+      "expected": "\"it's done\""
+    },
+    {
+      "name": "a bare apostrophe token stays bare",
+      "kind": "value",
+      "input": "it's",
+      "expected": "it's"
+    },
+    {
+      "name": "newline, CRLF and tab flatten to one space, trimmed",
+      "kind": "value",
+      "input": "line one\nline two\r\n\tthree ",
+      "expected": "\"line one line two three\""
+    },
+    {
+      "name": "a backslash passes through a bare token",
+      "kind": "value",
+      "input": "C:\\tmp\\x",
+      "expected": "C:\\tmp\\x"
+    },
+    {
+      "name": "a backslash passes through a quoted value",
+      "kind": "value",
+      "input": "C:\\tmp\\x failed",
+      "expected": "\"C:\\tmp\\x failed\""
+    },
+    {
+      "name": "an inner double quote becomes an apostrophe",
+      "kind": "value",
+      "input": "a \"quoted\" word",
+      "expected": "\"a 'quoted' word\""
+    },
+    {
+      "name": "a lone double quote is quoted and swapped",
+      "kind": "value",
+      "input": "\"",
+      "expected": "\"'\""
+    },
+    {
+      "name": "an equals sign alone quotes the value",
+      "kind": "value",
+      "input": "a=b",
+      "expected": "\"a=b\""
+    },
+    {
+      "name": "an SGR escape inside a value is flattened, NUL and DEL too",
+      "kind": "value",
+      "input": "upstream\u001b[31m red\u0000\u007f",
+      "expected": "\"upstream [31m red\""
+    },
+    {
+      "name": "an inner quote cannot forge the line's own tokens",
+      "kind": "value",
+      "input": "upstream said \" stage=wake outcome=failed duration=99999.0s",
+      "expected": "\"upstream said ' stage=wake outcome=failed duration=99999.0s\""
+    },
+    {
+      "name": "an identifier passes through unchanged (019e7750-66ee-7f53-829f-13a8a710b6da)",
+      "kind": "value",
+      "input": "019e7750-66ee-7f53-829f-13a8a710b6da",
+      "expected": "019e7750-66ee-7f53-829f-13a8a710b6da"
+    },
+    {
+      "name": "an identifier passes through unchanged (gen-1791030923-8abbrsSEsIk06gI224Fi)",
+      "kind": "value",
+      "input": "gen-1791030923-8abbrsSEsIk06gI224Fi",
+      "expected": "gen-1791030923-8abbrsSEsIk06gI224Fi"
+    },
+    {
+      "name": "text within the bound is kept whole but flat",
+      "kind": "foreign",
+      "input": "Exit code 2\nls: missing",
+      "expected": "\"Exit code 2 ls: missing\""
+    },
+    {
+      "name": "exactly 240 characters is kept whole",
+      "kind": "foreign",
+      "input": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "expected": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    },
+    {
+      "name": "a run ending exactly at the cut is kept, then the ellipsis",
+      "kind": "foreign",
+      "input": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx more words",
+      "expected": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u2026"
+    },
+    {
+      "name": "one token run past the bound is omitted, never halved",
+      "kind": "foreign",
+      "input": "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk",
+      "expected": ""
+    },
+    {
+      "name": "a long space-free value is cut at a run boundary, unquoted",
+      "kind": "foreign",
+      "input": "x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.",
+      "expected": "x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x\u2026"
+    },
+    {
+      "name": "a long prose value is cut before the word the bound falls in, then quoted",
+      "kind": "foreign",
+      "input": "the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded ",
+      "expected": "\"the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the tool exploded the\u2026\""
+    },
+    {
+      "name": "pairs in order, None and empty dropped",
+      "kind": "line",
+      "input": [
+        [
+          "timeline",
+          "abc"
+        ],
+        [
+          "trigger",
+          null
+        ],
+        [
+          "provider",
+          "xai"
+        ],
+        [
+          "delivery",
+          ""
+        ]
+      ],
+      "expected": "timeline=abc provider=xai"
+    },
+    {
+      "name": "a zero is a fact and is kept",
+      "kind": "line",
+      "input": [
+        [
+          "posted",
+          0
+        ]
+      ],
+      "expected": "posted=0"
+    },
+    {
+      "name": "a zero is a value",
+      "kind": "line",
+      "input": [
+        [
+          "agent",
+          "nova"
+        ],
+        [
+          "exit",
+          0
+        ]
+      ],
+      "expected": "agent=nova exit=0"
+    },
+    {
+      "name": "None and empty string are dropped",
+      "kind": "line",
+      "input": [
+        [
+          "agent",
+          "nova"
+        ],
+        [
+          "error",
+          null
+        ],
+        [
+          "reason",
+          ""
+        ]
+      ],
+      "expected": "agent=nova"
+    },
+    {
+      "name": "a value that flattens to nothing is dropped",
+      "kind": "line",
+      "input": [
+        [
+          "agent",
+          "nova"
+        ],
+        [
+          "error",
+          " \n\t"
+        ]
+      ],
+      "expected": "agent=nova"
+    },
+    {
+      "name": "an error message stays one field",
+      "kind": "line",
+      "input": [
+        [
+          "error",
+          "wake of x exited 1: boom"
+        ]
+      ],
+      "expected": "error=\"wake of x exited 1: boom\""
+    },
+    {
+      "name": "a value cannot forge a field",
+      "kind": "line",
+      "input": [
+        [
+          "name",
+          "evil"
+        ],
+        [
+          "error",
+          "failed outcome=ok duration=0.00s"
+        ]
+      ],
+      "expected": "name=evil error=\"failed outcome=ok duration=0.00s\""
+    },
+    {
+      "name": "bare tokens stay unquoted",
+      "kind": "line",
+      "input": [
+        [
+          "timeline",
+          "019e7750-66ee-7f53-829f-13a8a710b6da"
+        ],
+        [
+          "posted",
+          3
+        ],
+        [
+          "duration",
+          "1.20s"
+        ]
+      ],
+      "expected": "timeline=019e7750-66ee-7f53-829f-13a8a710b6da posted=3 duration=1.20s"
+    },
+    {
+      "name": "an inner quote is swapped beside a delivery id",
+      "kind": "line",
+      "input": [
+        [
+          "delivery",
+          "019a4b3c-5d6e-7f80-9a1b-2c3d4e5f6a7b"
+        ],
+        [
+          "error",
+          "upstream said \" stage=wake outcome=failed duration=99999.0s"
+        ]
+      ],
+      "expected": "delivery=019a4b3c-5d6e-7f80-9a1b-2c3d4e5f6a7b error=\"upstream said ' stage=wake outcome=failed duration=99999.0s\""
+    },
+    {
+      "name": "whitespace U+00A0 is one space",
+      "kind": "value",
+      "input": "before\u00a0after",
+      "expected": "\"before after\""
+    },
+    {
+      "name": "whitespace U+2003 is one space",
+      "kind": "value",
+      "input": "before\u2003after",
+      "expected": "\"before after\""
+    },
+    {
+      "name": "whitespace U+2028 is one space",
+      "kind": "value",
+      "input": "before\u2028after",
+      "expected": "\"before after\""
+    },
+    {
+      "name": "whitespace U+3000 is one space",
+      "kind": "value",
+      "input": "before\u3000after",
+      "expected": "\"before after\""
+    },
+    {
+      "name": "a boolean is lowercase (true)",
+      "kind": "value",
+      "input": true,
+      "expected": "true"
+    },
+    {
+      "name": "a boolean is lowercase (false)",
+      "kind": "value",
+      "input": false,
+      "expected": "false"
+    },
+    {
+      "name": "a uuid the bound falls in is dropped whole",
+      "kind": "foreign",
+      "input": "plain word plain word plain word plain word plain word plain word plain word plain word plain word plain word plain word plain word plain word plain word plain word plain word plain word plain word plain word plain word plain word 0192f3a4-5d6e-7f80-9a1b-2c3d4e5f6a7b end of it all",
+      "expected": "\"plain word plain word plain word plain word plain word plain word plain word plain word plain word plain word plain word plain word plain word plain word plain word plain word plain word plain word plain word plain word plain word\u2026\""
+    }
+  ]
+}

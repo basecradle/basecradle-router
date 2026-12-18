@@ -42,11 +42,32 @@ WHAT IT READS BESIDES THE STREAM, at the close only: the subagent transcripts th
 call's usage. Reading them loads no code and needs no permission the builder does not already hold
 over its own files.
 
-ITS ONE ARGUMENT is `claude`'s pid, the writer of its stream. The stream ends at EOF, which comes
-when the last holder of the pipe's write end closes it, and that is `claude` unless something it
-started inherited its stdout and outlived it. So once that pid is gone and the pipe has been quiet
-for :data:`QUIET` seconds, the stream is over, and a leftover process can never keep this one
-reading forever. With no argument it reads to EOF.
+WHOSE RUN IT IS. Every contract line it writes carries `delivery=`, the router's id for the
+delivery that started the wake, read from `BASECRADLE_DELIVERY_ID` in the environment wake-runner
+exported for the builder, so one search for that id finds the whole run. A run no router started
+carries none.
+
+USAGE
+    claude-stream-translate [--health-check] [<claude's pid>]
+
+`<claude's pid>` is the writer of its stream. The stream ends at EOF, which comes when the last
+holder of the pipe's write end closes it, and that is `claude` unless something it started
+inherited its stdout and outlived it. So once that pid is gone and the pipe has been quiet for
+:data:`QUIET` seconds, the stream is over, and a leftover process can never keep this one reading
+forever. With no pid it reads to EOF.
+
+`--health-check` marks a real model call made to prove the builder still works, not a wake (the
+telemetry contract's Health Checks): every contract line carries `source=health_check`, and none
+carries `delivery`, whatever the environment holds. This is the supported entry for the NOC to
+journal a builder's one-off headless turn (basecradle-noc#1930), and it is an interface between
+the two repositories, held by `tests/test_claude_stream_launcher.py`:
+
+    claude -p <prompt> --output-format stream-json --verbose --include-partial-messages \
+        | python3 -I /opt/basecradle-router/bin/claude-stream-translate --health-check
+
+run as the builder, with the builder's environment, its stdout journaled under
+`basecradle-wake-<os_user>`. The third flag is required: without it the stream states no call's
+final usage, and the call's whole cost lands on the closing `purpose=helper` remainder line.
 
 EXIT CODES
     0   the stream was read to its end
@@ -71,6 +92,9 @@ PACKAGE = "basecradle_router"
 MODULES = ("logfmt", "anthropic_rates", "claude_stream")
 
 EXIT_UNLOADABLE = 70
+
+#: The switch that marks the run a health check (see USAGE).
+HEALTH_CHECK_SWITCH = "--health-check"
 
 #: Seconds of silence on the pipe, with its writer gone, after which the stream is over.
 QUIET = 1.0
@@ -236,11 +260,13 @@ def run(
     received: list[str],
     environ: Mapping[str, str],
     writer_alive: Callable[[], bool] | None = None,
+    health_check: bool = False,
 ) -> int:
     """Translate the stream on ``read_fd`` to ``write_fd`` until it ends; return the exit status.
 
     ``received`` is the list :func:`drain_through_signals` appends each signal's name to; the
-    first one is what the stream is said to have ended after.
+    first one is what the stream is said to have ended after. ``health_check`` is the
+    ``--health-check`` switch: the run is a health check, no router's delivery.
     """
     out = _Out(write_fd)
     translator = translation.Translator(
@@ -248,6 +274,8 @@ def run(
         clock=time.monotonic,
         base_url=translation.aimed_at(environ),
         home=translation.claude_home(environ),
+        delivery=None if health_check else translation.delivery_of(environ),
+        source=translation.HEALTH_CHECK if health_check else None,
     )
     for line in _lines(read_fd, writer_alive):
         translator.feed(line)
@@ -275,7 +303,9 @@ def drain_through_signals() -> list[str]:
 def main(argv: list[str]) -> int:
     # First, before anything can take time: a stop's TERM during the load must not end us early.
     received = drain_through_signals()
-    writer = int(argv[0]) if argv and argv[0].isdigit() and int(argv[0]) > 1 else None
+    health_check = HEALTH_CHECK_SWITCH in argv
+    rest = [arg for arg in argv if arg != HEALTH_CHECK_SWITCH]
+    writer = int(rest[0]) if rest and rest[0].isdigit() and int(rest[0]) > 1 else None
     try:
         translation = load()
     except (Refused, OSError, SyntaxError, ImportError, AttributeError) as exc:
@@ -293,6 +323,7 @@ def main(argv: list[str]) -> int:
         received=received,
         environ=os.environ,
         writer_alive=pid_alive(writer) if writer is not None else None,
+        health_check=health_check,
     )
 
 

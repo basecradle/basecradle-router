@@ -200,11 +200,17 @@ def _who(agent: Agent, event: Event) -> dict[str, object]:
     makes an interleaved Live Tail scannable at all. (The wake-lock guard's and the
     breaker's own ``event=wake_refused`` lines are a different surface: they are handed
     a slug, never an event, so they carry no ``delivery``/``source`` to order.)
+
+    ``timeline`` follows, for a delivery that is for one (:attr:`Event.timeline`): the
+    telemetry contract's "a line about a delivery for a timeline carries ``timeline``"
+    (#605), so a wake is read off its timeline as it is off its delivery. A GitHub
+    delivery is for none, and its lines carry none.
     """
     return {
         "delivery": event.delivery_id,
         "agent": agent.harness_key,
         "source": event.source,
+        "timeline": event.timeline,
     }
 
 
@@ -888,6 +894,7 @@ class Pipeline:
             Outcome.OK,
             source=source,
             delivery=event.delivery_id,
+            timeline=event.timeline,
             kind=event.kind.value,
         )
 
@@ -901,6 +908,7 @@ class Pipeline:
                 Outcome.FAILED,
                 source=source,
                 delivery=event.delivery_id,
+                timeline=event.timeline,
                 error=str(exc),
             )
             return None
@@ -911,6 +919,7 @@ class Pipeline:
             Outcome.OK,
             source=source,
             delivery=event.delivery_id,
+            timeline=event.timeline,
             agent=agent.harness_key,
         )
 
@@ -1224,6 +1233,7 @@ class Pipeline:
             decision,
             recipient=event.recipient.value,
             delivery=event.delivery_id,
+            timeline=event.timeline,
             **detail,
         )
 

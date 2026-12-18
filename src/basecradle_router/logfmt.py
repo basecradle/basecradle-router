@@ -65,12 +65,11 @@ RESET = "\x1b[0m"
 #: Whole ``key=value`` token → its colour. Keyed by the token rather than by the key
 #: so the colour can depend on the *value* (``outcome=ok`` green, ``outcome=failed``
 #: red) and so the escape can never land inside a token. The tiers are the fleet's, defined
-#: once in basecradle-harness ``docs/telemetry.md`` → The Palette: success (green), the
+#: once in the telemetry contract (``telemetry/contract.md`` → Colors): success (green), the
 #: ``wake_end`` bookend's own identity (blue — its trailing ``outcome=`` token carries the
 #: verdict's colour), the warning tier that is neither success nor failure (yellow), the
 #: Operator's Choice tier, an outcome an operator chose such as stopping a wake (yellow,
-#: the warning tier's SGR on purpose — never red, because nothing failed;
-#: basecradle-harness#799), and failure (red).
+#: the warning tier's SGR on purpose — never red, because nothing failed), and failure (red).
 PALETTE: Mapping[str, str] = MappingProxyType(
     {
         # success
@@ -122,16 +121,14 @@ RECORD_BREAKS = "\r\n|[" + _BREAK_CHARS + "]"
 def _render_value(value: object) -> str:
     """One field's value, rendered by the fleet's one value rule — or ``""`` when empty.
 
-    The rule is basecradle-harness ``docs/telemetry.md`` → The Grammar, the one
-    definition (the harness's ``_observability._value``); this is the router's copy of
-    it. (The ``detail=`` remap in ``vector.yaml`` that was once a third copy retired with
-    the builders' telemetry receiver, #486.)
+    The rule is the telemetry contract's (``telemetry/contract.md`` → Values), and
+    ``telemetry/conformance.json`` holds the bytes every product's renderer must produce;
+    ``tests/test_telemetry_contract.py`` runs this renderer over every case.
 
     1. **Flatten.** Every run of whitespace becomes one space, trimmed at both ends, so
        a record stays one line. A control character that is not whitespace (an escape,
-       a NUL) becomes a space first, as the harness's ``_flatten`` does (harness
-       0.177.0, so the fleet's renderers flatten the same bytes) — what keeps a value
-       from painting the line outside :func:`paint`.
+       a NUL) becomes a space first — what keeps a value from painting the line outside
+       :func:`paint`.
     2. **Quote** a value holding a space, an ``=`` or a double quote, so it reads as
        *one* value rather than as extra fields — and turn its own ``"`` into ``'``.
 
@@ -140,7 +137,7 @@ def _render_value(value: object) -> str:
     never escaped: a ``\\"`` (what ``json.dumps`` wrote here before) is still a ``"`` to
     that count, flips it, and lets a value such as ``upstream said " stage=wake
     outcome=failed`` forge a line's verdict. A backslash is an ordinary character and
-    passes through untouched, as in the harness.
+    passes through untouched.
 
     A ``bool`` renders lowercase (see :func:`log_fields`). Bounding a value's length is
     not this function's job: it is :func:`bounded`'s, applied by the caller to foreign
@@ -154,13 +151,22 @@ def _render_value(value: object) -> str:
     return text
 
 
-#: The fleet's bound on a free-text value, in characters (basecradle-harness ``docs/telemetry.md`` →
-#: The Grammar), the ellipsis included.
+#: The fleet's bound on a free-text value, in characters, the ellipsis included (the telemetry
+#: contract, ``telemetry/contract.md`` → Values).
 BOUND = 240
+
+#: One character of a run the bound never cuts inside: a token such as a uuid or a model slug is
+#: either whole or absent, never a fragment that reads as another token.
+_RUN_CHAR = re.compile(r"[A-Za-z0-9_-]")
 
 
 def bounded(value: object, limit: int = BOUND) -> str:
     """``value`` flattened and cut to at most ``limit`` characters, ending in ``…`` when cut.
+
+    The contract's Values, steps 1 and 2. **The cut never falls inside a run of
+    ``[A-Za-z0-9_-]``:** when the character after it continues the run before it, it backs up to
+    the start of that run. A value that is one such run longer than the bound is returned empty,
+    which :func:`log_fields` leaves out.
 
     For foreign text only (a vendor's error, a tool's failure): the router's own values are never
     bounded, which is why :func:`log_fields` does not call this.
@@ -168,7 +174,12 @@ def bounded(value: object, limit: int = BOUND) -> str:
     text = " ".join(_CONTROL.sub(" ", str(value)).split())
     if len(text) <= limit:
         return text
-    return text[: limit - 1].rstrip() + "…"
+    cut = limit - 1
+    if _RUN_CHAR.match(text, cut):
+        while cut > 0 and _RUN_CHAR.match(text, cut - 1):
+            cut -= 1
+    head = text[:cut].rstrip()
+    return head + "…" if head else ""
 
 
 def log_fields(**pairs: object) -> str:

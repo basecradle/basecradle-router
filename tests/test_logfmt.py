@@ -34,9 +34,8 @@ from basecradle_router.routes.base import DeliveryDecision, log_delivery_decisio
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 #: The Operator's Choice tier — neither success nor failure, an outcome an operator
-#: chose — as basecradle-harness `docs/telemetry.md` → The Palette names the router's
-#: members of it (basecradle-harness#799). It shares the warning tier's yellow on
-#: purpose, and is never red, because nothing failed.
+#: chose — as the telemetry contract (`telemetry/contract.md` → Colors) names it. It
+#: shares the warning tier's yellow on purpose, and is never red, because nothing failed.
 _OPERATORS_CHOICE = {"event=wake_stopped", "outcome=stopped"}
 
 #: The palette as @origin decided it on 2026-08-17, transcribed from the decision
@@ -116,8 +115,8 @@ def test_an_inner_double_quote_becomes_an_apostrophe_so_no_value_can_forge_a_tok
     ]
 
 
-def test_the_value_rule_treats_apostrophes_newlines_and_backslashes_as_the_harness_does() -> None:
-    # basecradle-harness `_observability._value`: flatten whitespace to single spaces,
+def test_the_value_rule_treats_apostrophes_newlines_and_backslashes_as_the_contract_does() -> None:
+    # The contract's Values (`telemetry/contract.md`): flatten whitespace to single spaces,
     # quote on a space, an `=` or a `"`, swap an inner `"` for `'`, and leave the rest
     # alone — an apostrophe and a backslash are ordinary characters, never escaped.
     assert log_fields(error="it's done") == 'error="it\'s done"'
@@ -279,17 +278,24 @@ def test_bounded_cuts_to_the_bound_with_an_ellipsis() -> None:
     assert not cut[:-1].endswith(" ")
 
 
-def test_bounded_cuts_at_the_bound_wherever_it_falls() -> None:
-    # A plain cut (#586): no character before the bound is dropped but a trailing blank.
+def test_bounded_never_cuts_inside_a_run_of_token_characters() -> None:
+    # The contract's Values, step 2 (@origin, 2026-12-17): the cut backs up to the start of the
+    # run of [A-Za-z0-9_-] the bound falls in, so a token is whole or absent, never a fragment.
     assert bounded("x" * 239 + " more words") == "x" * 239 + "…"
     assert bounded("x" * 238 + " more words") == "x" * 238 + "…"
-    assert bounded("a" * 230 + " " + "b" * 40) == "a" * 230 + " " + "b" * 8 + "…"
-    assert bounded("abcdef", 4) == "abc…"
+    assert bounded("a" * 230 + " " + "b" * 40) == "a" * 230 + "…"
+    assert bounded("abc def", 6) == "abc…"
+    uuid = "0192f3a4-5d6e-7f80-9a1b-2c3d4e5f6a7b"
+    assert bounded("w " * 110 + uuid) == ("w " * 110).rstrip() + "…"
 
 
-def test_bounded_keeps_one_long_token_cut_so_its_field_is_never_dropped() -> None:
-    assert bounded("k" * 300) == "k" * 239 + "…"
-    assert log_fields(error=bounded("k" * 300)) == "error=" + "k" * 239 + "…"
+def test_bounded_omits_one_run_longer_than_the_bound_and_its_field_with_it() -> None:
+    assert bounded("k" * 300) == ""
+    assert log_fields(name="Bash", error=bounded("k" * 300)) == "name=Bash"
+
+
+def test_bounded_cuts_a_space_free_value_at_a_run_boundary() -> None:
+    assert bounded("x." * 200) == "x." * 119 + "x…"
 
 
 def test_a_value_is_written_as_it_is_whatever_it_names() -> None:

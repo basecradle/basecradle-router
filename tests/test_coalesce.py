@@ -730,9 +730,10 @@ def test_a_coalesced_platform_delivery_names_its_event_type_and_the_wake(caplog)
     mine = [line for line in _decisions(caplog) if f"delivery={collapsed}" in line]
     assert mine == [
         f"event=delivery_decision source=basecradle event_type=message.created decision=woke "
-        f"recipient={ORION.recipient_uuid} delivery={collapsed}",
+        f"recipient={ORION.recipient_uuid} delivery={collapsed} timeline={TIMELINE_A}",
         f"event=delivery_decision source=basecradle event_type=message.created "
-        f"decision=coalesced recipient={ORION.recipient_uuid} delivery={collapsed} into={woke}",
+        f"decision=coalesced recipient={ORION.recipient_uuid} delivery={collapsed} "
+        f"timeline={TIMELINE_A} into={woke}",
     ]
 
 

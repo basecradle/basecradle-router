@@ -209,15 +209,15 @@ exec claude -p <trigger> --output-format stream-json --verbose --include-partial
 `claude` is still `exec`'d, so it is still `runuser`'s child, and the wake ends when it ends.
 
 `claude-stream-translate` turns Claude Code's own structured output into the telemetry contract's
-lines (basecradle-harness `docs/telemetry.md`), rendered by the router's one renderer, `logfmt`, and
+lines (`telemetry/contract.md`), rendered by the router's one renderer, `logfmt`, and
 writes them into the same journal stream, under `basecradle-wake-<os_user>`, with the reply as prose
 where it always went. The translation is `src/basecradle_router/claude_stream.py`, priced by
 `anthropic_rates.py`; how each line maps from the stream, and what the stream cannot itemize, is in
 that module's docstring.
 
 - **What lands.** An `llm start` and an `llm end` per model-call attempt, a `tool start` and a
-  `tool end` per tool use (a `WARNING tool end … error=` companion for a failed run), each pair
-  joined by one `call=`, one `cost unpriced` line per wake per gap, one closing `llm end` line per
+  `tool end` per tool use (a failed one's end is a `WARNING` carrying its verdict and its `error=`
+  together, one line), each pair joined by one `call=`, one `cost unpriced` line per wake per gap, one closing `llm end` line per
   model for what Claude Code billed that no call itemizes, and prose: each reply as its `result`
   arrives, then the run's turn count and why it ended. A call starts at the `system/status
   requesting` line its `duration` runs from, and a tool use at its `tool_use` block, so a refused
@@ -227,6 +227,15 @@ that module's docstring.
   says what the work was asked to do. **No `wake` line**: the router's own
   `stage=wake` line is a builder wake's record. A subagent's calls are `purpose=main`: a subagent
   is the builder's own turn.
+- **Whose run it is.** Every one of those contract lines carries `delivery=`, read from the
+  `BASECRADLE_DELIVERY_ID` wake-runner exported, so one search for the delivery's id finds the
+  router's lines and the builder's run together (#605). A run no router started carries none.
+- **A health check.** `claude-stream-translate --health-check` is the supported way for the NOC to
+  journal a builder's one-off headless turn on the builder's own key (basecradle-noc#1930): its
+  lines carry `source=health_check` and no `delivery`, as the contract's Health Checks asks. The
+  stream must come from `claude -p … --output-format stream-json --verbose
+  --include-partial-messages`; the command and its contract are the launcher's USAGE, and
+  `tests/test_claude_stream_launcher.py` holds it.
 - **Model-written text is quoted.** The reply, the run's `errors` and anything `claude` printed to
   stdout are text a model or a tool wrote, so a prompt injection could make a line of it read `INFO
   llm end provider=… cost=…`, byte for byte a counted line at the head's position (basecradle#868,
@@ -320,24 +329,31 @@ journalctl -t basecradle-router -n 100 --no-pager    # the daemon (as -t basecra
 journalctl -u basecradle-router -f                   # by unit — also fine; the unit and identifier agree
 ```
 
+**Where each line is defined.** A line the router shares with another product is defined on the
+telemetry contract, `telemetry/contract.md`, the capital's page carried here byte for byte and never
+edited here. Every line only the router uses, and the environment it hands a wake, is listed in
+`docs/log-lines.md`. The table below is a reading guide to the lines one delivery produces; where it
+and those two pages differ, the pages win.
+
 **Every line is `key=value`**, and every value is rendered by the fleet's one value rule, defined once
-in basecradle-harness `docs/telemetry.md` → The Grammar: runs of whitespace become one space, so a
-record stays one line; a value holding a space, an `=` or a `"` is double-quoted, and its own `"`
-becomes `'` — never `\"`. A backslash is an ordinary character. The fleet's consumers anchor a token
-outside every quoted value by counting the `"` before it, so an escaped quote would flip that count and
-let a value forge a line's own fields (#396). `logfmt.log_fields` renders it, and a value reaches a
-router line only through it: `tests/test_logfmt.py` fails on any log format that drops one in after a
-key (`key=%s`). Two differences from the BaseCradle Harness's `kv`, both deliberate: the router also turns every
-other control character (an escape, a NUL) into a space, so no value can paint the line; and it does
-not bound a value's length, which the BaseCradle Harness does at 240 characters (that is a separate job from
-quoting, and the router has never done it).
+in the telemetry contract, `telemetry/contract.md` → Values: each control character becomes a space and
+runs of whitespace become one, so a record stays one line and no value can paint it; a value holding a
+space, an `=` or a `"` is double-quoted, and its own `"` becomes `'` — never `\"`. A backslash is an
+ordinary character. The fleet's consumers anchor a token outside every quoted value by counting the `"`
+before it, so an escaped quote would flip that count and let a value forge a line's own fields (#396).
+`logfmt.log_fields` renders it, and a value reaches a router line only through it: `tests/test_logfmt.py`
+fails on any log format that drops one in after a key (`key=%s`). Text the router did not write itself
+(a vendor's error, a tool's failure) is bounded first by `logfmt.bounded`, at 240 characters, the cut
+never inside a run of `[A-Za-z0-9_-]`. `tests/test_telemetry_contract.py` runs the renderer over every
+case of `telemetry/conformance.json`, and holds the contract's rows and the router's own page,
+`docs/log-lines.md`, to the code.
 
 The vocabulary, in the order one delivery produces it:
 
 | Line | Carries |
 |---|---|
 | `event=startup …` | one INFO at boot: `version=`, **`sha=`** (the deployed commit, read from `/etc/basecradle-router/deployed-sha`), `routes=`, `dedup_ttl=`, `wake_attempts=`, `breaker_*=`. The running daemon *states its own config* — so a Live Tail that looks wrong is first checked here: absent (it never started), stale `sha=` (the merged≠live gap, #54), or thresholds you did not expect. |
-| `event=delivery_decision …` | the route's ignore-vs-act call (#91): `source=`, `event_type=`, `decision=woke\|ignored`, `recipient=`, `delivery=`. A `woke` delivery gets **one more** decision line if it never launches a session of its own (#272), decided when it reaches the front of its agent's queue: `decision=coalesced into=<delivery>` (a successful wake that started after its event already read it) or `decision=dropped reason=issue_closed\|handoff_removed\|do_not_work` (its work ended while it waited). So `delivery=<id>` accounts for every delivery: `woke`, then at most one of these. |
+| `event=delivery_decision …` | the route's ignore-vs-act call (#91): `source=`, `event_type=`, `decision=woke\|ignored`, `recipient=`, `delivery=`, and `timeline=` for a delivery that is for one. A `woke` delivery gets **one more** decision line if it never launches a session of its own (#272), decided when it reaches the front of its agent's queue: `decision=coalesced into=<delivery>` (a successful wake that started after its event already read it) or `decision=dropped reason=issue_closed\|handoff_removed\|do_not_work` (its work ended while it waited). So `delivery=<id>` accounts for every delivery: `woke`, then at most one of these. |
 | `event=route_config …` | one INFO per route that has source-specific config, logged right after the banner: `source=`, then that route's own fields. The basecradle route states `recipient_keys=` and `shared_fallback=` (#236) — once every agent is keyed, an armed fallback and a retired one produce identical traffic, so nothing but this line distinguishes them. |
 | `event=verify_key …` | which signing key verified a basecradle delivery (#236): `source=`, `key_path=recipient\|fallback`, `recipient=`, `delivery=`. Emitted only *after* the signature checks out — before that the recipient is an unauthenticated claim. `key_path=` and not `key=`, which `event=breaker_tripped` already spends on its scope. |
 | `stage=<s> outcome=<o> …` | one per pipeline stage: `route`, `verify`, `normalize`, `resolve`, `lock`, `dedup`, `coalesce`, `recheck`, `wake_lock`, `breaker`, `wake`. **Every** stage carries **`source=<route>`** (below) — the fast half always did, and the slow half, the half that is *about a wake*, joined it in #222. A `stage=route` line for a path that names no route carries `source=unrouted requested=<segment>` instead (#462). |
@@ -347,6 +363,10 @@ The vocabulary, in the order one delivery produces it:
 | `event=wake_refused reason=…` | a gate declined a wake: `reason=wake_lock_held` / `wake_lock_unparseable` (the NOC freeze interlock) or `reason=breaker_open` (the wake-rate breaker, cooling down). One spelling, whichever gate refused. Ends with the refused wake's **`source=`** (#459), so a refused probe says `source=probe`. |
 | `event=breaker_tripped …` / `event=breaker_reset …` | the runaway-loop backstop firing (**ERROR**) and self-healing. `scope=`, `key=`, `agent=`, `count=`, `threshold=`, `window=`, `cooldown=`. No `source=`, by design: a trip is the state of a scope every wake shares, so a probe that tipped a real runaway over the cap must never hide it from its alarm. |
 | `event=wake_lock_unreadable …` / `event=wake_lock_stale …` | the freeze surface could not be read (**ERROR** — fail-open, the wake still runs) / a lock outlived its `expires_at`. No `source=`, for the same reason: a fact about the box, true whichever wake read it. |
+
+**A line about a delivery for a timeline carries `timeline=`** (#605, the contract's The Router): every
+`stage=` line from `normalize` on, `wake_start`, `wake_end`, `wake_retry`, `wake_stopped` and the
+delivery's decision lines. A GitHub delivery is for none, and its lines carry none.
 
 **`delivery=<id>` is the join key.** Every line from `normalize` onward carries it (`route`/`verify` run
 before the route has read the source's delivery header — the deliberate exception), and the wake child is
@@ -380,7 +400,7 @@ event=wake_start delivery=0192f3a4-… agent=basecradle-glm-ai source=github att
 event=wake_end   delivery=0192f3a4-… agent=basecradle-glm-ai source=github attempt=1/4 outcome=ok exit=0 duration=93.4s
 event=wake_end   delivery=0192f3a4-… agent=basecradle-glm-ai source=github attempt=1/4 outcome=failed attempts=3 duration=4.1s error="…"
 event=wake_end   delivery=0192f3a4-… agent=basecradle-glm-ai source=github attempt=1/4 outcome=stopped signal=TERM exit=-15 duration=2524.3s
-event=wake_end   delivery=0192f3a4-… agent=nova source=basecradle attempt=1/4 outcome=deferred retry_at=2026-11-02T03:01:00Z duration=8.2s error="…"
+event=wake_end   delivery=0192f3a4-… agent=nova source=basecradle timeline=0192aaaa-… attempt=1/4 outcome=deferred retry_at=2026-11-02T03:01:00Z duration=8.2s error="…"
 ```
 
 `attempt=` is which attempt at its delivery the wake is (#527): `1/4` on a first wake, `2/4` to `4/4` on
@@ -395,7 +415,7 @@ a retry as on a first wake. A probe carries none.
   wake still running.
 - **Real wakes only.** A probe never launches the agent, so it is never bracketed — bracketing one would
   put a start and an end around nothing and blur the very signal the pair exists to show.
-- **Field order: `delivery` → `agent` → `source`**, uniformly across every line the slow half emits
+- **Field order: `delivery` → `agent` → `source`** (then `timeline`, when the delivery is for one), uniformly across every line the slow half emits
   (`wake_start`, `wake_end`, `wake_retry`, and each `stage=` line from `lock` on, gates included — the
   guards' own `event=wake_refused` lines are handed a slug and the wake's source, never the event, so
   they carry `source=` alone, last).
@@ -404,7 +424,7 @@ a retry as on a first wake. A probe carries none.
   delivery id is what a human copies to follow one wake through the router and on into the agent's own
   journal.
 
-**The colours** (fleet-wide — defined once in basecradle-harness `docs/telemetry.md` → The Palette, and carried on
+**The colours** (fleet-wide — defined once in the telemetry contract, `telemetry/contract.md` → Colors, and carried on
 the BaseCradle Harness's and the NOC's journald surfaces too, so a colour means the same thing whichever daemon
 emitted the line):
 

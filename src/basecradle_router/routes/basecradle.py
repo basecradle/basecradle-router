@@ -524,6 +524,7 @@ class BasecradleRoute:
                 delivery_id=delivery_id,
                 occurred_at=parse_timestamp(data.get("occurred_at")),
                 event_type=event_type,
+                timeline=timeline_uuid,
             )
         except ValueError as exc:
             raise PayloadError(f"malformed basecradle payload: {exc}") from exc
@@ -533,6 +534,7 @@ class BasecradleRoute:
             DeliveryDecision.WOKE,
             recipient=recipient_uuid,
             delivery=delivery_id,
+            timeline=timeline_uuid,
         )
         return event
 

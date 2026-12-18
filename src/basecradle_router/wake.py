@@ -132,7 +132,7 @@ def _correlation_id(event: Event) -> str | None:
     logger.warning(
         "event=unsafe_delivery_id %s; omitting %s from the wake "
         "environment — correlation is lost for this wake, which still runs",
-        log_fields(source=event.source, delivery=event.delivery_id),
+        log_fields(source=event.source, delivery=event.delivery_id, timeline=event.timeline),
         DELIVERY_ID_ENV,
     )
     return None

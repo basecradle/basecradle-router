@@ -64,8 +64,12 @@ def _restore_modules():
     sys.modules.update(saved)
 
 
+#: The launcher's own ``load``, held before any test can patch it.
+_LOAD = ct.load
+
+
 def load(src: Path):
-    return ct.load(str(src), anchor=str(src.parent), owner=OWNER)
+    return _LOAD(str(src), anchor=str(src.parent), owner=OWNER)
 
 
 # --- what it loads ---------------------------------------------------------------------------
@@ -382,10 +386,88 @@ def test_a_journal_gone_at_exit_still_exits_zero(tree: Path) -> None:
     assert child.wait(timeout=30) == 0, child.stderr.read()
 
 
-def test_its_one_argument_is_the_writers_pid() -> None:
+def test_its_arguments_are_the_health_check_switch_and_the_writers_pid() -> None:
     # Anything else, or nothing, reads to EOF: the watch is a bound, never a requirement.
     source = SCRIPT.read_text()
-    assert "writer = int(argv[0]) if argv and argv[0].isdigit() and int(argv[0]) > 1 else None" in (
+    assert "writer = int(rest[0]) if rest and rest[0].isdigit() and int(rest[0]) > 1 else None" in (
         source
     )
+    assert ct.HEALTH_CHECK_SWITCH == "--health-check"
     assert "sys.exit(main(sys.argv[1:]))" in source
+
+
+# --- whose run it is: the delivery, or a health check (#605, basecradle-noc#1930) -------------
+
+#: A delivery id as the router mints one (a UUIDv7), fabricated.
+DELIVERY = "019e7750-66ee-7f53-829f-13a8a710b6da"
+
+#: The contract's four heads a builder's run writes, as a line begins with them.
+HEADS = ("llm start ", "llm end ", "tool start ", "tool end ")
+
+
+def _contract_lines(lines: list[str]) -> list[str]:
+    return [line for line in lines if line.split(" ", 1)[-1].startswith(HEADS)]
+
+
+def _main(tree: Path, monkeypatch, argv: list[str], fixture: str = "tools.jsonl") -> list[str]:
+    """``main`` itself, argument parsing included, on a fixture stream: its output lines."""
+    monkeypatch.setattr(ct, "load", lambda: load(tree))
+    read_out, write_out = os.pipe()
+    with open(FIXTURES / fixture, "rb") as stream, os.fdopen(write_out, "w") as out:
+        monkeypatch.setattr(sys, "stdin", stream)
+        monkeypatch.setattr(sys, "stdout", out)
+        assert ct.main(argv) == 0
+    with os.fdopen(read_out, "rb") as got:
+        return got.read().decode().splitlines()
+
+
+def test_a_wakes_four_lines_carry_its_delivery(tree: Path, monkeypatch) -> None:
+    # wake-runner exports the router's id as BASECRADLE_DELIVERY_ID before the translator starts,
+    # so one search for it finds the run: every start and every end.
+    monkeypatch.setenv("BASECRADLE_DELIVERY_ID", DELIVERY)
+    lines = _contract_lines(_main(tree, monkeypatch, []))
+    assert {line.split(" ")[1] + " " + line.split(" ")[2] for line in lines} == {
+        "llm start",
+        "llm end",
+        "tool start",
+        "tool end",
+    }
+    assert all(f" delivery={DELIVERY} " in line for line in lines), lines
+    assert not any(" source=" in line for line in lines)
+
+
+def test_a_run_no_router_started_carries_no_delivery(tree: Path, monkeypatch) -> None:
+    monkeypatch.delenv("BASECRADLE_DELIVERY_ID", raising=False)
+    lines = _contract_lines(_main(tree, monkeypatch, []))
+    assert lines and not any(" delivery=" in line for line in lines)
+
+
+def test_the_health_check_entry_marks_every_line_and_names_no_delivery(
+    tree: Path, monkeypatch
+) -> None:
+    # The NOC's one-off headless turn on a builder's key (basecradle-noc#1930): a health check is
+    # no router's delivery, so a delivery id left in the environment is not read.
+    monkeypatch.setenv("BASECRADLE_DELIVERY_ID", DELIVERY)
+    out = _main(tree, monkeypatch, ["--health-check"])
+    lines = _contract_lines(out)
+    assert len(lines) >= 4
+    assert all(" source=health_check " in line for line in lines), lines
+    assert not any(" delivery=" in line or " timeline=" in line for line in lines)
+    assert "> Done: the work is finished." in out
+
+
+def test_the_health_check_switch_and_a_pid_are_read_in_either_order(
+    tree: Path, monkeypatch
+) -> None:
+    pid = str(os.getpid())  # a live writer: the stream still ends at EOF
+    for argv in (["--health-check", pid], [pid, "--health-check"]):
+        lines = _contract_lines(_main(tree, monkeypatch, argv))
+        assert lines and all(" source=health_check " in line for line in lines)
+
+
+def test_the_delivery_variable_is_the_one_the_router_exports() -> None:
+    from basecradle_router import claude_stream, wake
+
+    assert claude_stream.DELIVERY_ID_ENV == wake.DELIVERY_ID_ENV
+    runner = (ROOT / "deploy" / "bin" / "wake-runner").read_text()
+    assert f'export {wake.DELIVERY_ID_ENV}="$1"' in runner

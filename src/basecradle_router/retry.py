@@ -308,6 +308,7 @@ class RetrySchedule:
                     delivery=waiting.event.delivery_id,
                     agent=key[0],
                     source=waiting.event.source,
+                    timeline=waiting.event.timeline,
                 ),
             )
 
@@ -337,6 +338,7 @@ class RetrySchedule:
                         delivery=event.delivery_id,
                         agent=agent_key,
                         source=event.source,
+                        timeline=event.timeline,
                         reason="unresolved",
                     ),
                 )
@@ -427,6 +429,7 @@ def _event_json(event: Event) -> dict:
         },
         "occurred_at": None if event.occurred_at is None else _instant(event.occurred_at),
         "event_type": event.event_type,
+        "timeline": event.timeline,
     }
 
 
@@ -453,4 +456,5 @@ def _event_from_json(raw: object) -> Event:
         if occurred_at is None
         else datetime.fromisoformat(str(occurred_at).replace("Z", "+00:00")),
         event_type=raw.get("event_type"),
+        timeline=raw.get("timeline"),
     )
