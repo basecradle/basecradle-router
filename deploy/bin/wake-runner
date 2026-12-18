@@ -50,10 +50,10 @@
 # BASECRADLE_WAKE_TRIES, inert like the attempt. Every wake carries it; a probe, which is
 # never tried again, carries exactly 1/1 and is refused any other.
 #
-# A BaseCradle Harness agent's real wake is also told where the handling instructions its
+# A BaseCradle Harness agent's real wake is also told where the handling instructions its own
 # deliveries carried are kept (#609): BASECRADLE_HANDLING_DIR, one <item uuid>.json per item,
-# written by the router and only readable by the agent. The path is fixed HERE, never a flag, so
-# nothing the router sends can point a wake at another directory.
+# written by the router and only readable by the agent. The path is built HERE from the validated
+# user, never a flag, so nothing the router sends can point a wake at another directory.
 #
 # PROBE MODE (--probe <marker>, mutually exclusive with a command after `--`; #208).
 # The router cannot prove an agent's wake edge is alive without using it, and using it
@@ -164,8 +164,8 @@ STREAM_FLAGS=(--output-format stream-json --verbose --include-partial-messages)
 # choose it would choose what the agent's wake runs.
 SEALED_BASE=/opt/basecradle-harness
 
-# Where the router keeps the handling instructions deliveries carried (#609): the daemon's own
-# HANDLING_DIR (src/basecradle_router/handling.py), and a test holds the two to one path.
+# Where the router keeps the handling instructions deliveries carried (#609), one directory per
+# agent, named by its OS user: the daemon's own HANDLING_DIR (src/basecradle_router/handling.py), and a test holds the two to one path.
 HANDLING_DIR=/var/lib/basecradle-router/handling
 
 die() {
@@ -735,7 +735,7 @@ harness)
 	launch_bin="$(harness_wake_bin "wake_bin" "/home/$user" "$SEALED_BASE" "$user" "$wake_bin")" || exit 1
 	[[ -x $launch_bin ]] || die "wake_bin is not executable: $launch_bin"
 	[[ $launch_bin != "$SEALED_BASE"/venv/* ]] || scrub=scrub
-	[[ -n $probe ]] || handling_dir=$HANDLING_DIR
+	[[ -n $probe ]] || handling_dir=$HANDLING_DIR/$user
 	;;
 *)
 	die "refusing: agent $match has unknown kind '$kind'"

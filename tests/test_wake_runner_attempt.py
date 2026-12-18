@@ -203,9 +203,9 @@ def test_only_a_basecradle_harness_agents_real_wake_is_given_the_directory() -> 
     text = WAKE_RUNNER.read_text()
     harness = re.search(r"^harness\)\n(.*?)^\t;;\n", text, re.S | re.M)
     assert harness
-    assert "[[ -n $probe ]] || handling_dir=$HANDLING_DIR\n" in harness.group(1)
+    assert "[[ -n $probe ]] || handling_dir=$HANDLING_DIR/$user\n" in harness.group(1)
     # Cleared with the other flags, set there, and nowhere else: never from the caller's argv.
     assert re.findall(r"\bhandling_dir=\S*", text) == [
         'handling_dir=""',
-        "handling_dir=$HANDLING_DIR",
+        "handling_dir=$HANDLING_DIR/$user",
     ]

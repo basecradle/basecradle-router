@@ -123,8 +123,15 @@ def _pipeline(path: Path, waker: _Waker) -> Pipeline:
 
 
 @pytest.fixture
-def path(tmp_path: Path) -> Path:
+def base(tmp_path: Path) -> Path:
+    """The store's own directory."""
     return tmp_path / "handling"
+
+
+@pytest.fixture
+def path(base: Path) -> Path:
+    """Nova's directory in it: the one her wakes are pointed at."""
+    return base / "nova"
 
 
 @pytest.fixture
@@ -133,8 +140,8 @@ def waker(path: Path) -> _Waker:
 
 
 @pytest.fixture
-def pipeline(path: Path, waker: _Waker) -> Pipeline:
-    return _pipeline(path, waker)
+def pipeline(base: Path, waker: _Waker) -> Pipeline:
+    return _pipeline(base, waker)
 
 
 def _event(item: str = ITEM, instructions: dict | None = None) -> Event:
@@ -162,8 +169,8 @@ def test_the_record_is_there_before_the_wake_launches(
     assert json.loads((path / f"{ITEM}.json").read_text()) == INSTRUCTIONS
     lines = [r.getMessage() for r in caplog.records if "event=handling_" in r.getMessage()]
     assert lines == [
-        f"event=handling_recorded delivery={DELIVERY} source=basecradle timeline={TIMELINE}"
-        f" item={ITEM}"
+        f"event=handling_recorded delivery={DELIVERY} agent=nova source=basecradle"
+        f" timeline={TIMELINE} item={ITEM}"
     ]
 
 
@@ -224,6 +231,18 @@ def test_a_repeat_of_the_delivery_leaves_the_same_file(pipeline: Pipeline, path:
     pipeline.handle("basecradle", _request())
     assert _records(path) == [f"{ITEM}.json"]
     assert (path / f"{ITEM}.json").read_bytes() == first
+
+
+def test_one_agents_key_cannot_put_instructions_in_front_of_another(
+    base: Path, waker: _Waker
+) -> None:
+    # A signature proves who a delivery is for, never whose item it names: what Nova's key signs
+    # is kept for Nova alone, whatever item it claims.
+    pipeline = _pipeline(base, waker)
+    pipeline.handling.record("orion", _event(instructions={"agent_auto_memory": True}))
+    pipeline.handle("basecradle", _request())
+    assert json.loads((base / "orion" / f"{ITEM}.json").read_text()) == {"agent_auto_memory": True}
+    assert json.loads((base / "nova" / f"{ITEM}.json").read_text()) == INSTRUCTIONS
 
 
 # --- what leaves nothing --------------------------------------------------------------------------
@@ -317,12 +336,13 @@ def test_a_handling_is_only_ever_built_for_a_uuid_and_an_object() -> None:
 # --- who can read it, and when it goes ------------------------------------------------------------
 
 
-def test_every_account_reads_and_only_the_daemon_writes(path: Path) -> None:
+def test_every_account_reads_and_only_the_daemon_writes(base: Path, path: Path) -> None:
     previous = os.umask(0o077)  # the modes are the store's own, whatever umask it runs under
     try:
-        HandlingStore(str(path)).record(_event())
+        HandlingStore(str(base)).record("nova", _event())
     finally:
         os.umask(previous)
+    assert stat.S_IMODE(base.stat().st_mode) == 0o755
     assert stat.S_IMODE(path.stat().st_mode) == 0o755
     assert stat.S_IMODE((path / f"{ITEM}.json").stat().st_mode) == 0o644
 
@@ -332,10 +352,10 @@ def _age(file: Path, seconds: float) -> None:
     os.utime(file, (then, then))
 
 
-def test_an_old_record_is_removed_and_nothing_else_is(path: Path, caplog) -> None:
-    store = HandlingStore(str(path))
-    store.record(_event())
-    store.record(_event(LATER_ITEM))
+def test_an_old_record_is_removed_and_nothing_else_is(base: Path, path: Path, caplog) -> None:
+    store = HandlingStore(str(base))
+    store.record("nova", _event())
+    store.record("nova", _event(LATER_ITEM))
     _age(path / f"{ITEM}.json", MAX_AGE + 60)
     _age(path / f"{LATER_ITEM}.json", MAX_AGE - 60)
     # A foreign file beside them, older still, is never this store's to remove; nor is a link.
@@ -352,11 +372,11 @@ def test_an_old_record_is_removed_and_nothing_else_is(path: Path, caplog) -> Non
     assert "event=handling_expired" in caplog.text and "count=1" in caplog.text
 
 
-def test_writing_a_record_again_starts_its_age_again(path: Path) -> None:
-    store = HandlingStore(str(path))
-    store.record(_event())
+def test_writing_a_record_again_starts_its_age_again(base: Path, path: Path) -> None:
+    store = HandlingStore(str(base))
+    store.record("nova", _event())
     _age(path / f"{ITEM}.json", MAX_AGE + 60)
-    store.record(_event())
+    store.record("nova", _event())
     assert store.sweep() == 0
 
 
@@ -364,14 +384,14 @@ def test_a_record_is_gone_within_the_fleets_thirty_days() -> None:
     assert MAX_AGE + SWEEP_INTERVAL < 30 * 24 * 60 * 60
 
 
-def test_the_daemon_sweeps_at_start_and_again_while_it_runs(path: Path) -> None:
-    store = HandlingStore(str(path), sweep_interval=0.01)
-    store.record(_event())
+def test_the_daemon_sweeps_at_start_and_again_while_it_runs(base: Path, path: Path) -> None:
+    store = HandlingStore(str(base), sweep_interval=0.01)
+    store.record("nova", _event())
     _age(path / f"{ITEM}.json", MAX_AGE + 60)
     store.start()
     try:
         assert _records(path) == []
-        store.record(_event(LATER_ITEM))
+        store.record("nova", _event(LATER_ITEM))
         _age(path / f"{LATER_ITEM}.json", MAX_AGE + 60)
         deadline = threading.Event()
         for _ in range(500):
@@ -383,15 +403,19 @@ def test_the_daemon_sweeps_at_start_and_again_while_it_runs(path: Path) -> None:
         store.stop()
 
 
-def test_the_first_start_makes_the_directory_the_wake_is_pointed_at(path: Path) -> None:
-    store = HandlingStore(str(path))
-    store.start()
-    store.stop()
-    assert path.is_dir()
+def test_an_agents_directory_goes_with_its_last_record(base: Path, path: Path) -> None:
+    store = HandlingStore(str(base))
+    store.record("nova", _event())
+    store.record("orion", _event())
+    _age(path / f"{ITEM}.json", MAX_AGE + 60)
+    assert store.sweep() == 1
+    assert _records(base) == ["orion"]
+    store.record("nova", _event())
+    assert _records(path) == [f"{ITEM}.json"]
 
 
 def test_the_servers_lifespan_starts_and_stops_the_sweep(
-    pipeline: Pipeline, path: Path, monkeypatch
+    pipeline: Pipeline, base: Path, monkeypatch
 ) -> None:
     monkeypatch.setattr("basecradle_router.server.configure_logging", lambda **_kw: None)
     messages = [{"type": "lifespan.startup"}, {"type": "lifespan.shutdown"}]
@@ -405,7 +429,7 @@ def test_the_servers_lifespan_starts_and_stops_the_sweep(
         return None
 
     asyncio.run(WebhookServer(pipeline)({"type": "lifespan"}, receive, send))
-    assert path.is_dir()
+    assert base.is_dir()
     assert seen == [False, False]
     assert pipeline.handling._stopped.is_set()
 
@@ -414,7 +438,7 @@ def test_the_servers_lifespan_starts_and_stops_the_sweep(
 
 
 def test_the_daemon_keeps_its_records_where_the_wake_runner_points_the_wake(
-    tmp_path: Path, path: Path, monkeypatch
+    tmp_path: Path, base: Path, path: Path, monkeypatch
 ) -> None:
     from basecradle_router.app import create_app
 
@@ -437,7 +461,7 @@ def test_the_daemon_keeps_its_records_where_the_wake_runner_points_the_wake(
             }
         )
     )
-    monkeypatch.setattr("basecradle_router.app.HANDLING_DIR", str(path))
+    monkeypatch.setattr("basecradle_router.app.HANDLING_DIR", str(base))
     server = create_app(
         {
             "BASECRADLE_ROUTER_AGENTS": str(registry),
@@ -462,9 +486,9 @@ def test_a_retry_on_disk_does_not_repeat_the_instructions(tmp_path: Path) -> Non
     assert "handling" not in file.read_text()
 
 
-def test_the_store_reads_no_key_of_the_instructions(path: Path) -> None:
+def test_the_store_reads_no_key_of_the_instructions(base: Path, path: Path) -> None:
     for instructions in ({}, {"agent_auto_memory": "nonsense"}, {"x": None}):
-        HandlingStore(str(path)).record(_event(instructions=instructions))
+        HandlingStore(str(base)).record("nova", _event(instructions=instructions))
         assert json.loads((path / f"{ITEM}.json").read_text()) == instructions
     source = Path(handling.__file__).parent
     assert not [p for p in source.rglob("*.py") if "agent_auto_memory" in p.read_text()]

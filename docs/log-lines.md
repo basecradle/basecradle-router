@@ -32,7 +32,7 @@ Every other `event=` line the router writes. Each carries the fields its code gi
 | `event=normalize_crashed` | `ERROR` | A route failed on a verified delivery: a router defect, with its frames. |
 | `event=synthetic_mark_refused` | `WARNING`, `ERROR` | A request's synthetic mark did not verify, so the request is logged as real traffic. |
 | `event=unsafe_delivery_id` | `WARNING` | A delivery id the wake's environment cannot carry; the wake runs without it. |
-| `event=handling_recorded` | `INFO` | The handling instructions a delivery carried were kept for its `item`. The instructions themselves are never on the line. |
+| `event=handling_recorded` | `INFO` | The handling instructions a delivery carried were kept for its `agent` and `item`. The instructions themselves are never on the line. |
 | `event=handling_refused` | `WARNING` | A delivery's handling instructions that cannot be kept (`reason=not_an_object`, or `bad_item` when its item has no uuid). The wake goes ahead without them. |
 | `event=handling_write_failed` | `WARNING` | Handling instructions that could not be written, or, at start, their directory (`dir`) that could not be made. The wake goes ahead without them. |
 | `event=wake_retry` | `WARNING` | A try at a wake failed for a temporary reason, and another follows: at once (`try=`), or as a scheduled attempt (`attempt=`, `retry_at`, `delay`). |
@@ -82,7 +82,7 @@ What the router sets in the environment of every wake it runs, on either runtime
 | `BASECRADLE_DELIVERY_ID` | The router's id for the delivery that started the wake: the contract's `delivery`. A wake writes it on its own lines, so one search for it finds the router's half and the agent's. |
 | `BASECRADLE_WAKE_ATTEMPT`, `BASECRADLE_WAKE_ATTEMPTS` | Which attempt at its delivery this wake is, and how many the delivery gets. The last attempt is the one where they are equal. Set on every real wake, and on no probe. |
 | `BASECRADLE_WAKE_TRY`, `BASECRADLE_WAKE_TRIES` | Which quick try of its attempt this wake is, and how many the attempt gets. A wake that fails with an exit other than `75` is tried again at once exactly when the try is below the bound. |
-| `BASECRADLE_HANDLING_DIR` | The directory holding the handling instructions deliveries carried: `<item uuid>.json` for each item that had any, the platform's `handling` object as it was delivered. The agent can read it and cannot write to it. No file for an item means it carried none, or its record is past its 28 days. Set on every real wake of a BaseCradle Harness agent, and on no other. |
+| `BASECRADLE_HANDLING_DIR` | The directory holding the handling instructions this agent's own deliveries carried: `<item uuid>.json` for each item that had any, the platform's `handling` object as it was delivered. The agent can read it and cannot write to it. No file for an item, or no directory yet, means the item carried none or its record is past its 28 days. Set on every real wake of a BaseCradle Harness agent, and on no other. |
 
 A wake that gives up for a temporary reason exits `75` (`EX_TEMPFAIL`), and only that exit earns its delivery another attempt.
 

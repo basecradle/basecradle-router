@@ -9,11 +9,16 @@ never in the message. The router carries them from the verified delivery to the 
 every unseen item on its timeline, whatever delivery woke it, and a delivery can be collapsed
 into a wake that already read its item (:mod:`basecradle_router.coalesce`). Instructions that
 rode with the starting delivery alone would be lost for every other item that wake answers. So
-each is written to ``<dir>/<item uuid>.json`` on receipt, before anything decides whether the
-delivery wakes, waits or is collapsed, and the wake is told only the directory
+each is written to ``<dir>/<agent>/<item uuid>.json`` on receipt, before anything decides
+whether the delivery wakes, waits or is collapsed, and the wake is told only its own agent's
+directory
 (:data:`~basecradle_router.wake.HANDLING_DIR_ENV`).
 
-**The daemon writes, every agent reads.** The directory is ``0755`` and each record ``0644``,
+**Each agent has its own.** A delivery is signed with its recipient's own key, which proves it is
+for that recipient and proves nothing about the item it names. So what it carries is kept for
+that recipient's wakes alone: one agent's key can never put instructions in front of another.
+
+**The daemon writes, every agent reads.** Each directory is ``0755`` and each record ``0644``,
 owned by the daemon's account: an agent's account can read a record and can neither write one
 nor remove one. Nothing in a record is secret.
 
@@ -40,9 +45,10 @@ from basecradle_router.models import Event, is_uuid
 
 logger = logging.getLogger("basecradle_router.handling")
 
-#: Where the records live on the box. **Deliberately not configurable**: ``wake-runner`` is
-#: root-owned and names the same path itself rather than take one from the router, so a
-#: setting here could only ever point the two at different directories, silently.
+#: Where the records live on the box, in one directory per agent named by its OS user.
+#: **Deliberately not configurable**: ``wake-runner`` is root-owned and names the same path
+#: itself rather than take one from the router, so a setting here could only ever point the two
+#: at different directories, silently.
 HANDLING_DIR = "/var/lib/basecradle-router/handling"
 
 #: How long a record is kept after it was last written: 28 days, in seconds. An item can wait
@@ -59,8 +65,13 @@ _SUFFIX = ".json"
 _TEMP_PREFIX = ".handling-"
 
 
+def agent_dir(path: str, agent_key: str) -> str:
+    """Where ``agent_key``'s records are, under ``path``."""
+    return os.path.join(path, agent_key)
+
+
 class HandlingStore:
-    """The records in ``path``, one file per item. ``None`` keeps none, for an offline run."""
+    """The records under ``path``, one file per agent and item. ``None`` keeps none, offline."""
 
     def __init__(
         self,
@@ -79,26 +90,29 @@ class HandlingStore:
         self._lock = threading.Lock()
         self._stopped = threading.Event()
 
-    def record(self, event: Event) -> None:
-        """Keep ``event``'s handling instructions under its item, if it has any; never raises.
+    def record(self, agent_key: str, event: Event) -> None:
+        """Keep ``event``'s handling instructions, if any, for ``agent_key``; never raises.
 
-        The instructions are written as they were delivered. A repeat of the delivery, or the
-        same item's delivery to another agent on its timeline, writes the same bytes again.
+        The instructions are written as they were delivered, and a repeat of the delivery
+        writes the same bytes again.
         """
         handling = event.handling
         if handling is None or self.path is None:
             return
         about = {
             "delivery": event.delivery_id,
+            "agent": agent_key,
             "source": event.source,
             "timeline": event.timeline,
             "item": handling.item,
         }
         try:
             with self._lock:
+                directory = agent_dir(self.path, agent_key)
                 self._ensure_dir(self.path)
+                self._ensure_dir(directory)
                 statefile.atomic_write(
-                    os.path.join(self.path, handling.item + _SUFFIX),
+                    os.path.join(directory, handling.item + _SUFFIX),
                     json.dumps(handling.instructions),
                     prefix=_TEMP_PREFIX,
                 )
@@ -131,8 +145,9 @@ class HandlingStore:
     def sweep(self) -> int:
         """Remove every record past its age; return how many. Never raises.
 
-        Only what this store wrote is touched: a regular file named ``<uuid>.json``, and a temp
-        of its own that a killed write left. Anything else in the directory is left alone.
+        Only what this store wrote is touched: a regular file named ``<uuid>.json`` in an
+        agent's directory, a temp of its own that a killed write left there, and the directory
+        itself once its last record has gone. Anything else is left alone.
         """
         if self.path is None:
             return 0
@@ -140,19 +155,19 @@ class HandlingStore:
         removed = 0
         try:
             with self._lock:
-                statefile.remove_orphaned_temps(os.path.join(self.path, ""), prefix=_TEMP_PREFIX)
                 with os.scandir(self.path) as entries:
-                    expired = [
-                        entry.path
-                        for entry in entries
-                        if entry.name.endswith(_SUFFIX)
-                        and is_uuid(entry.name.removesuffix(_SUFFIX))
-                        and entry.is_file(follow_symlinks=False)
-                        and entry.stat(follow_symlinks=False).st_mtime <= oldest
-                    ]
-                for path in expired:
-                    os.unlink(path)
-                    removed += 1
+                    agents = [e.path for e in entries if e.is_dir(follow_symlinks=False)]
+                for directory in agents:
+                    statefile.remove_orphaned_temps(
+                        os.path.join(directory, ""), prefix=_TEMP_PREFIX
+                    )
+                    expired = self._expired(directory, oldest)
+                    for path in expired:
+                        os.unlink(path)
+                        removed += 1
+                    if expired:
+                        with suppress(OSError):  # it still holds something
+                            os.rmdir(directory)
         except FileNotFoundError:
             pass  # no directory, so no record
         except OSError as exc:
@@ -162,11 +177,23 @@ class HandlingStore:
         return removed
 
     @staticmethod
+    def _expired(directory: str, oldest: float) -> list[str]:
+        with os.scandir(directory) as entries:
+            return [
+                entry.path
+                for entry in entries
+                if entry.name.endswith(_SUFFIX)
+                and is_uuid(entry.name.removesuffix(_SUFFIX))
+                and entry.is_file(follow_symlinks=False)
+                and entry.stat(follow_symlinks=False).st_mtime <= oldest
+            ]
+
+    @staticmethod
     def _ensure_dir(path: str) -> None:
         """Make ``path``, readable by every account and writable by this one alone.
 
-        Never its parent: that is systemd's ``StateDirectory``, and where it is missing there
-        is no box to keep a record on.
+        Never the state directory above them all: that is systemd's ``StateDirectory``, and where
+        it is missing there is no box to keep a record on.
         """
         with suppress(FileExistsError):
             os.mkdir(path)

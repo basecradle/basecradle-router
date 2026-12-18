@@ -121,7 +121,7 @@ def test_wake_assembles_the_harness_command_for_a_harness_agent() -> None:
     assert runner.invocation.cwd == "/home/orion/harness"
     assert runner.invocation.run_as_user == "orion"
     # And only a BaseCradle Harness agent is told where its items' handling is kept (#609).
-    assert runner.invocation.env[HANDLING_DIR_ENV] == HANDLING_DIR
+    assert runner.invocation.env[HANDLING_DIR_ENV] == f"{HANDLING_DIR}/orion"
 
 
 def test_env_provider_receives_the_agent() -> None:

@@ -32,6 +32,8 @@ from pathlib import Path
 
 import pytest
 
+from basecradle_router.handling import HANDLING_DIR
+
 REPO = Path(__file__).resolve().parents[1]
 DRIVER = Path(__file__).resolve().parent / "sealed_wake_box.py"
 REQUIRED = os.environ.get("SEALED_WAKE_ROOT_REQUIRED") == "1"
@@ -148,7 +150,7 @@ def test_a_sealed_real_wake_runs_the_sealed_binary_as_the_agent(tmp_path: Path) 
             pytest.fail("the journal is not reachable, so a real wake cannot run here")
         pytest.skip("the journal is not reachable (a container): the probe proves the gate")
     assert out["runs"][0]["rc"] == 0, out["runs"][0]
-    assert out["woke"] == f"nova\n{SEALED_BIN}\n--timeline\n{TIMELINE}\n"
+    assert out["woke"] == f"nova\n{SEALED_BIN}\n--timeline\n{TIMELINE}\n{HANDLING_DIR}/nova\n"
 
 
 def test_an_unsealed_agent_still_wakes_from_its_home(tmp_path: Path) -> None:
@@ -407,7 +409,7 @@ def test_a_sealed_real_wake_runs_none_of_the_agents_injected_code(tmp_path: Path
             pytest.fail("the journal is not reachable, so a real wake cannot run here")
         pytest.skip("the journal is not reachable (a container): the probe proves the scrub")
     assert out["runs"][0]["rc"] == 0, out["runs"][0]
-    assert out["woke"] == f"nova\n{SEALED_BIN}\n--timeline\n{TIMELINE}\n"
+    assert out["woke"] == f"nova\n{SEALED_BIN}\n--timeline\n{TIMELINE}\n{HANDLING_DIR}/nova\n"
     assert out["exists"] == {f"{CLONE}/INJECTED": False}, "agent code ran in a sealed wake"
 
 

@@ -130,9 +130,10 @@ the daemon's *wake targets*, resolved from the registry below. Provisioning them
   handling/                        # the handling instructions deliveries carried, by item (#609;
                                    #   0755, NO secrets). The DAEMON makes it and is its only
                                    #   writer; agents only read it. See "Handling instructions".
-    <item uuid>.json               # one message's `handling` object as delivered (0644). Removed
+    <os_user>/                     # one directory per agent that was sent any (0755).
+      <item uuid>.json             # one message's `handling` object as delivered (0644). Removed
                                    #   28 days after it was last written.
-    .handling-*.tmp                # transient, as .evidence-*.tmp: removed at the next sweep.
+      .handling-*.tmp              # transient, as .evidence-*.tmp: removed at the next sweep.
 ```
 
 #### Who owns the daemon tree (and why root does)
@@ -1113,16 +1114,20 @@ Handling Instructions, in `basecradle`), and almost no delivery has one. **The r
 wake and understands none of them:** it reads no key, and they change nothing about which deliveries wake.
 
 - **Kept by item, on receipt.** When a delivery in the actionable set verifies and carries a `handling`
-  object, the daemon writes that object to `/var/lib/basecradle-router/handling/<item uuid>.json` (the
-  delivery's `resource.uuid`) before anything decides whether the delivery wakes, waits or is collapsed.
+  object, the daemon writes that object to `/var/lib/basecradle-router/handling/<os_user>/<item uuid>.json`
+  (the recipient agent, and the delivery's `resource.uuid`) before anything decides whether the delivery wakes, waits or is collapsed.
   By item because a BaseCradle Harness wake answers every unseen item on its timeline, whichever delivery
   started it.
-- **The wake is told where.** `wake-runner` exports the directory as **`BASECRADLE_HANDLING_DIR`** to every
+- **Each agent has its own directory.** A delivery is signed with its recipient's own Integration Signing
+  Key, which proves it is for that recipient and nothing about the item it names. Kept apart, one agent's key
+  can never put instructions in front of another agent.
+- **The wake is told where.** `wake-runner` exports the agent's own directory as **`BASECRADLE_HANDLING_DIR`** to every
   real wake of a BaseCradle Harness agent, after `agent.env`, so the router's value wins. The path is fixed
-  in `wake-runner` and in the daemon alike, with no setting, so the two cannot disagree. A Claude Code Harness
+  in `wake-runner` and in the daemon alike, with no setting, so the two cannot disagree. An agent that was
+  never sent any has no directory there, which means what a missing file means: none. A Claude Code Harness
   builder is woken by GitHub and gets none, and neither does a probe.
-- **The daemon writes, agents read.** The directory is `0755` and a record `0644`, both owned by `router`.
-  The daemon makes the directory at its first start; nothing about it needs provisioning.
+- **The daemon writes, agents read.** Every directory is `0755` and a record `0644`, all owned by `router`.
+  The daemon makes them itself; nothing about them needs provisioning.
 - **It never costs a message.** Instructions that are not an object, or an item with no uuid
   (`event=handling_refused`), and a write that fails (`event=handling_write_failed`) each leave no record,
   and the wake goes ahead as for any message.
@@ -1132,7 +1137,7 @@ wake and understands none of them:** it reads no key, and they change nothing ab
   is kept nearly as long as the fleet's 30-day limit allows; the two days left are the daily sweep's margin.
 
 ```
-event=handling_recorded delivery=0192f3a4-… source=basecradle timeline=0192aaaa-… item=0192bbbb-…
+event=handling_recorded delivery=0192f3a4-… agent=nova source=basecradle timeline=0192aaaa-… item=0192bbbb-…
 ```
 
 ### Stopping a wake — `stop-wake` (#386)

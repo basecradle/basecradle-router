@@ -901,9 +901,6 @@ class Pipeline:
             timeline=event.timeline,
             kind=event.kind.value,
         )
-        # Here, ahead of every decision about a wake: this delivery may wait behind a running
-        # one, or be collapsed into it, and the wake that answers its item must find these.
-        self.handling.record(event)
 
         # Resolve: which agent owns the target repo.
         try:
@@ -930,6 +927,9 @@ class Pipeline:
             agent=agent.harness_key,
         )
 
+        # Here, ahead of every decision about a wake: this delivery may wait behind a running
+        # one, or be collapsed into it, and the wake that answers its item must find these.
+        self.handling.record(agent.harness_key, event)
         return agent, event
 
     def _wake(

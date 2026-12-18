@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import ClassVar, Protocol, runtime_checkable
 
-from basecradle_router.handling import HANDLING_DIR
+from basecradle_router.handling import HANDLING_DIR, agent_dir
 from basecradle_router.logfmt import log_fields
 from basecradle_router.marker import is_marker, redact
 from basecradle_router.models import Agent, Event, WakeKind
@@ -60,9 +60,9 @@ ATTEMPTS_ENV = "BASECRADLE_WAKE_ATTEMPTS"
 TRY_ENV = "BASECRADLE_WAKE_TRY"
 TRIES_ENV = "BASECRADLE_WAKE_TRIES"
 
-#: The directory holding the handling instructions deliveries carried, one ``<item uuid>.json``
-#: per item (#609, :mod:`basecradle_router.handling`). A BaseCradle Harness wake looks up each
-#: item it answers there, whatever delivery started it. Set on every real wake of a BaseCradle
+#: The directory holding the handling instructions this agent's deliveries carried, one
+#: ``<item uuid>.json`` per item (#609, :mod:`basecradle_router.handling`). A BaseCradle
+#: Harness wake looks up each item it answers there, whatever delivery started it. Set on every real wake of a BaseCradle
 #: Harness agent and on no other: a Claude Code Harness builder is woken by GitHub, whose
 #: deliveries carry none.
 HANDLING_DIR_ENV = "BASECRADLE_HANDLING_DIR"
@@ -429,7 +429,7 @@ class SubprocessWaker:
         env[TRY_ENV] = str(quick_try.number)
         env[TRIES_ENV] = str(quick_try.of)
         if agent.wake_kind is WakeKind.HARNESS:
-            env[HANDLING_DIR_ENV] = HANDLING_DIR
+            env[HANDLING_DIR_ENV] = agent_dir(HANDLING_DIR, agent.harness_key)
         return WakeInvocation(
             argv=wake_command(agent, event),
             cwd=agent.clone_path,
