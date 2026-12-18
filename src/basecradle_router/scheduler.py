@@ -258,7 +258,7 @@ class WakeScheduler:
             job.context.run(self._run, job.agent, job.event, job.result)
         except Exception:  # noqa: BLE001 — pipeline.execute never raises; guard a defect
             logger.exception(
-                "event=wake_run_raised %s",
+                "wake run raised for %s (lane freed regardless)",
                 job.context.run(
                     log_fields,
                     agent=key,

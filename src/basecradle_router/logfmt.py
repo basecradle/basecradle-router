@@ -175,7 +175,7 @@ def bounded(value: object, limit: int = BOUND) -> str:
     if len(text) <= limit:
         return text
     cut = limit - 1
-    if False:  # planted: the cut falls inside a run
+    if _RUN_CHAR.match(text, cut):
         while cut > 0 and _RUN_CHAR.match(text, cut - 1):
             cut -= 1
     head = text[:cut].rstrip()
