@@ -83,14 +83,18 @@ A line may carry extra fields of its writer's own. They are listed in that produ
 | Slug | Name |
 |---|---|
 | `anthropic` | Anthropic |
+| `brave` | Brave |
+| `exa` | Exa |
 | `google` | Google |
 | `mempalace` | MemPalace |
 | `mempalace-previous` | MemPalace Previous |
 | `openai` | OpenAI |
 | `openrouter` | OpenRouter |
+| `perplexity` | Perplexity |
 | `refuseless` | Refuseless |
 | `steel` | Steel |
 | `wiro` | Wiro |
+| `x` | X |
 | `xai` | xAI |
 
 A tool's `name` is `[A-Za-z0-9_-]{1,64}`. An MCP server's tool is `<server>__<tool>`. When a model calls a tool that does not exist, `name` is whatever the model wrote.
@@ -207,6 +211,22 @@ A writer that knows more names the closer cause: `context_length`, `truncated`, 
 | `error` | Not done, or not usable. | Required |
 
 The verdict comes from the tool, never from reading its text. A Claude Code builder's stream marks a command that exited nonzero as an error and gives no exit code, so its line is `outcome=error reason=tool_error`.
+
+#### A Fee the Tool's Server States
+
+A tool that runs in an MCP server can cost money its caller cannot see. The server, or a program in front of it, states the fee in the result of the call: in the result's `_meta`, under the key `com.basecradle/fee`, as an object with these keys.
+
+| Key | Meaning |
+|---|---|
+| `cost` | US dollars charged for this one call, as a number. `0` when the vendor bills nothing for it. |
+| `cost_basis` | `computed`, or absent when the vendor stated the figure. |
+| `cost_gap` | Why the call was billed and has no `cost`, in the words of [`cost unpriced`](#cost-unpriced). Never beside `cost`. |
+| `provider` | The vendor that billed. |
+| `kind`, `count` | As on `tool end`, when they apply. |
+
+- The caller copies each key onto the `tool end` it already writes for that call, and writes `cost unpriced` for a gap as for any other. It adds nothing of its own and writes no second line.
+- A result with no such key is a tool with no fee.
+- A dollar that belongs to one call goes here. Work billed by quantity across calls (minutes of a session) is not one call's fee and is never stated this way.
 
 ### `cost unpriced`
 
