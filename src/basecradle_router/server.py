@@ -478,6 +478,8 @@ class WebhookServer:
                 # Then prove the freeze surface is readable — for the same reason the
                 # banner exists: state it at boot rather than discover it mid-incident.
                 self.run_boot_selftest()
+                # And clear the handling records that came of age, now and once a day (#609).
+                self.pipeline.handling.start()
                 # Last, and off the event loop (a route may read the network): until the
                 # startup completes, uvicorn accepts no connection, so no delivery can
                 # arrive ahead of what the routes warm.
@@ -491,6 +493,7 @@ class WebhookServer:
                 # No retry fires into a pool that is going away; what waits stays on disk,
                 # and the next daemon fires it.
                 self.pipeline.retries.stop()
+                self.pipeline.handling.stop()
                 # Let in-flight wakes finish before we go down, so a deploy/restart
                 # never severs an agent mid-task. (Wakes are unbounded, #389, so the
                 # service's stop timeout is what bounds how long this can take.) uvicorn has

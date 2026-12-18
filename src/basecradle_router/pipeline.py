@@ -118,6 +118,7 @@ from basecradle_router.concurrency import (
 from basecradle_router.config import Config, ConfigError
 from basecradle_router.dedup import DUPLICATE_DELIVERY, DeliveryDeduper
 from basecradle_router.evidence import EvidenceStore, RefusalGate
+from basecradle_router.handling import HandlingStore
 from basecradle_router.logfmt import active_synthetic_origin, log_fields, paint
 from basecradle_router.models import Agent, Event
 from basecradle_router.resolve import resolve_agent
@@ -385,6 +386,9 @@ class Pipeline:
     # The deliveries waiting to be tried again after a temporary failure (#527). In memory
     # by default, like the evidence store; the app factory injects the persisted one.
     retries: RetrySchedule = field(default_factory=RetrySchedule)
+    # The handling instructions deliveries carried, kept by item for the wakes to read (#609).
+    # Keeps nothing by default; the app factory injects the box's directory.
+    handling: HandlingStore = field(default_factory=HandlingStore)
     wake_attempts: int = 3
     sleep: Callable[[float], None] = time.sleep
     # Monotonic by design: the wake's duration must not jump if the wall clock is
@@ -923,6 +927,9 @@ class Pipeline:
             agent=agent.harness_key,
         )
 
+        # Here, ahead of every decision about a wake: this delivery may wait behind a running
+        # one, or be collapsed into it, and the wake that answers its item must find these.
+        self.handling.record(agent.harness_key, event)
         return agent, event
 
     def _wake(

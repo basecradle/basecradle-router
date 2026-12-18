@@ -50,6 +50,11 @@
 # BASECRADLE_WAKE_TRIES, inert like the attempt. Every wake carries it; a probe, which is
 # never tried again, carries exactly 1/1 and is refused any other.
 #
+# A BaseCradle Harness agent's real wake is also told where the handling instructions its own
+# deliveries carried are kept (#609): BASECRADLE_HANDLING_DIR, one <item uuid>.json per item,
+# written by the router and only readable by the agent. The path is built HERE from the validated
+# user, never a flag, so nothing the router sends can point a wake at another directory.
+#
 # PROBE MODE (--probe <marker>, mutually exclusive with a command after `--`; #208).
 # The router cannot prove an agent's wake edge is alive without using it, and using it
 # must never cost a token — that is the fleet's one hard constraint. So a synthetic wake
@@ -158,6 +163,10 @@ STREAM_FLAGS=(--output-format stream-json --verbose --include-partial-messages)
 # and put one of its own in its place. A CONSTANT, for PROBE_ACK's reason: whoever could
 # choose it would choose what the agent's wake runs.
 SEALED_BASE=/opt/basecradle-harness
+
+# Where the router keeps the handling instructions deliveries carried (#609), one directory per
+# agent, named by its OS user: the daemon's own HANDLING_DIR (src/basecradle_router/handling.py), and a test holds the two to one path.
+HANDLING_DIR=/var/lib/basecradle-router/handling
 
 die() {
 	printf 'wake-runner: %s\n' "$*" >&2
@@ -511,6 +520,8 @@ attempts=""
 try_number=""
 tries=""
 probe=""
+# Set only for a BaseCradle Harness agent's real wake (#609).
+handling_dir=""
 # What of agent.env the agent script drops: `scrub` for a sealed harness wake, once the
 # registry's wake_bin passed the gate's sealed branch (#535), so the loader and the interpreter
 # take no code of the agent's; `verifier` for every probe, which runs only our root-owned
@@ -724,6 +735,7 @@ harness)
 	launch_bin="$(harness_wake_bin "wake_bin" "/home/$user" "$SEALED_BASE" "$user" "$wake_bin")" || exit 1
 	[[ -x $launch_bin ]] || die "wake_bin is not executable: $launch_bin"
 	[[ $launch_bin != "$SEALED_BASE"/venv/* ]] || scrub=scrub
+	[[ -n $probe ]] || handling_dir=$HANDLING_DIR/$user
 	;;
 *)
 	die "refusing: agent $match has unknown kind '$kind'"
@@ -801,10 +813,11 @@ fi
 # router never reads it), cd into the clone, export the delivery id, exec the
 # registry-sanctioned binary. The inline script takes the cwd as $1, the delivery id as $2, the
 # attempt and the number of attempts as $3 and $4 (both empty when the router sent none), the
-# quick try and the number of tries as $5 and $6 (the same), what of agent.env to drop as $7
+# quick try and the number of tries as $5 and $6 (the same), the handling directory as $7 (empty
+# unless this is a BaseCradle Harness agent's real wake), what of agent.env to drop as $8
 # (`scrub` for a sealed wake, `verifier` for a probe, or empty), a builder's stream helpers as
-# $8..$11 (python3, the translator, jq, cat: all empty unless this is a builder's real wake), and
-# the command (launch_bin + args) as $12..; root never interpolates the
+# $9..$12 (python3, the translator, jq, cat: all empty unless this is a builder's real wake), and
+# the command (launch_bin + args) as $13..; root never interpolates the
 # trigger/timeline/delivery — each is passed as an inert positional argument.
 #
 # Held in a variable rather than written inline at the exec, so the two launch shapes
@@ -896,6 +909,14 @@ AGENT_SCRIPT='
 		unset BASECRADLE_WAKE_TRY BASECRADLE_WAKE_TRIES
 	fi
 	shift 2
+	# Where the handling instructions of the items this wake answers are kept (#609), on the
+	# same terms.
+	if [[ -n ${1:-} ]]; then
+		export BASECRADLE_HANDLING_DIR="$1"
+	else
+		unset BASECRADLE_HANDLING_DIR
+	fi
+	shift
 	# What of agent.env may reach the program the wake runs, once it has loaded.
 	#
 	# `scrub`, a sealed agent (#535): its tree is the one thing it cannot write, so its own env
@@ -988,7 +1009,7 @@ AGENT_SCRIPT='
 
 # The privilege drop itself, identical in both modes.
 drop=(runuser -u "$user" -- /bin/bash -c "$AGENT_SCRIPT" wake-runner "$real_cwd" "$delivery"
-	"$attempt" "$attempts" "$try_number" "$tries" "$scrub" "$stream_python" "$stream_translate" "$stream_jq" "$stream_cat" "$launch_bin" "$@")
+	"$attempt" "$attempts" "$try_number" "$tries" "$handling_dir" "$scrub" "$stream_python" "$stream_translate" "$stream_jq" "$stream_cat" "$launch_bin" "$@")
 
 if [[ -n $probe ]]; then
 	# A probe returns its verdict to the caller — see the systemd-cat block above.

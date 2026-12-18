@@ -578,7 +578,7 @@ def _woken_env(tmp_path: Path, scrub: str) -> dict[str, str]:
             str(clone),
             "0192f3a4-5b6c-7d8e-9f01-0000000000ab",
         ]
-        + ["", "", "", "", scrub, "", "", "", "", shutil.which("env") or "/usr/bin/env", "-0"],
+        + ["", "", "", "", "", scrub, "", "", "", "", shutil.which("env") or "/usr/bin/env", "-0"],
         capture_output=True,
         text=True,
         env={"PATH": "/usr/bin:/bin", "HOME": str(home), "USER": "nova", "LOGNAME": "nova"},

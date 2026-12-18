@@ -127,6 +127,13 @@ the daemon's *wake targets*, resolved from the registry below. Provisioning them
                                    #   entry is added when a wake exits 75 and removed when its
                                    #   schedule ends, so an idle box holds `"retries": []`.
   .wake-retries-*.tmp              # transient, as .evidence-*.tmp: removed at the next daemon start.
+  handling/                        # the handling instructions deliveries carried, by item (#609;
+                                   #   0755, NO secrets). The DAEMON makes it and is its only
+                                   #   writer; agents only read it. See "Handling instructions".
+    <os_user>/                     # one directory per agent that was sent any (0755).
+      <item uuid>.json             # one message's `handling` object as delivered (0644). Removed
+                                   #   28 days after it was last written.
+      .handling-*.tmp              # transient, as .evidence-*.tmp: removed at the next sweep.
 ```
 
 #### Who owns the daemon tree (and why root does)
@@ -1097,6 +1104,41 @@ event=wake_retry attempt=1/4 delivery=0192f3a4-… agent=nova source=basecradle 
 stage=wake outcome=deferred delivery=0192f3a4-… agent=nova source=basecradle attempt=1/4 retry_at=2026-11-02T03:01:00Z duration=8.2s error="…"
 event=wake_start delivery=0192f3a4-… agent=nova source=basecradle attempt=2/4
 event=wake_end   delivery=0192f3a4-… agent=nova source=basecradle attempt=2/4 outcome=ok exit=0 duration=41.0s
+```
+
+### Handling instructions (#609)
+
+A message can carry instructions for whoever receives its delivery: how to treat that one message, never
+what it says. They arrive as a `handling` object in the signed body of its Event Delivery (`docs/api.md` →
+Handling Instructions, in `basecradle`), and almost no delivery has one. **The router carries them to the
+wake and understands none of them:** it reads no key, and they change nothing about which deliveries wake.
+
+- **Kept by item, on receipt.** When a delivery in the actionable set verifies and carries a `handling`
+  object, the daemon writes that object to `/var/lib/basecradle-router/handling/<os_user>/<item uuid>.json`
+  (the recipient agent, and the delivery's `resource.uuid`) before anything decides whether the delivery
+  wakes, waits or is collapsed.
+  By item because a BaseCradle Harness wake answers every unseen item on its timeline, whichever delivery
+  started it.
+- **Each agent has its own directory.** A delivery is signed with its recipient's own Integration Signing
+  Key, which proves it is for that recipient and nothing about the item it names. Kept apart, one agent's key
+  can never put instructions in front of another agent.
+- **The wake is told where.** `wake-runner` exports the agent's own directory as
+  **`BASECRADLE_HANDLING_DIR`** to every real wake of a BaseCradle Harness agent, after `agent.env`, so the router's value wins. The path is fixed
+  in `wake-runner` and in the daemon alike, with no setting, so the two cannot disagree. An agent that was
+  never sent any has no directory there, which means what a missing file means: none. A Claude Code Harness
+  builder is woken by GitHub and gets none, and neither does a probe.
+- **The daemon writes, agents read.** Every directory is `0755` and a record `0644`, all owned by `router`.
+  The daemon makes them itself; nothing about them needs provisioning.
+- **It never costs a message.** Instructions that are not an object, or an item with no uuid
+  (`event=handling_refused`), and a write that fails (`event=handling_write_failed`) each leave no record,
+  and the wake goes ahead as for any message.
+- **A record is removed 28 days after it was last written,** by a sweep at every daemon start and one a day
+  after that (`event=handling_expired count=`). An item can wait as long as its agent is held or stopped, and a
+  record gone before its item is answered would turn a marked message into an ordinary one in silence, so it
+  is kept nearly as long as the fleet's 30-day limit allows; the two days left are the daily sweep's margin.
+
+```
+event=handling_recorded delivery=0192f3a4-… agent=nova source=basecradle timeline=0192aaaa-… item=0192bbbb-…
 ```
 
 ### Stopping a wake — `stop-wake` (#386)

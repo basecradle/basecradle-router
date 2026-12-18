@@ -34,6 +34,7 @@ import sys
 def main():
     with open(os.path.join(os.getcwd(), "woke"), "w") as out:
         out.write("\\n".join([pwd.getpwuid(os.getuid()).pw_name, *sys.argv]) + "\\n")
+        out.write(os.environ.get("BASECRADLE_HANDLING_DIR", "(no handling dir)") + "\\n")
 """
 
 

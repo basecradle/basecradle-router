@@ -37,6 +37,7 @@ from basecradle_router.config import (
 )
 from basecradle_router.dedup import DeliveryDeduper
 from basecradle_router.evidence import EvidenceStore
+from basecradle_router.handling import HANDLING_DIR, HandlingStore
 from basecradle_router.models import Agent, Event
 from basecradle_router.pipeline import Pipeline
 from basecradle_router.resolve import resolve_agent
@@ -92,6 +93,7 @@ def create_app(
         wake_lock=WakeLockGuard(lock_dir=load_wake_lock_dir(env)),
         evidence=EvidenceStore(load_evidence_path(env)),
         retries=RetrySchedule(load_retry_path(env), resolve=resolve),
+        handling=HandlingStore(HANDLING_DIR),
     )
     return WebhookServer(pipeline, lanes=load_wake_lanes(env))
 
