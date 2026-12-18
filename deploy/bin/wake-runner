@@ -871,22 +871,29 @@ AGENT_SCRIPT='
 	shift
 	# The delivery id the router is waking for. Exported AFTER the env file loads, so
 	# the router value always wins over a stale one left in agent.env; empty means the
-	# router did not supply one, and the variable is then left UNSET rather than set
-	# empty -- the harness treats it as optional-when-absent, and an empty string would
-	# read as a real (blank) id. Assigned literally: the value is never re-parsed.
+	# router did not supply one, and the variable is then UNSET, a stale agent.env value
+	# included, rather than set empty -- a wake treats it as optional-when-absent, an empty
+	# string would read as a real (blank) id, and a stale one would stamp the lines of this run
+	# with the id of another delivery (#605). Assigned literally: the value is never re-parsed.
 	if [[ -n ${1:-} ]]; then
 		export BASECRADLE_DELIVERY_ID="$1"
+	else
+		unset BASECRADLE_DELIVERY_ID
 	fi
 	shift
 	# Which attempt at its delivery this is (#527), on the same terms: exported after the env
-	# file, so the router wins, and left unset when the router sent none.
+	# file, so the router wins, and unset when the router sent none.
 	if [[ -n ${1:-} ]]; then
 		export BASECRADLE_WAKE_ATTEMPT="$1" BASECRADLE_WAKE_ATTEMPTS="$2"
+	else
+		unset BASECRADLE_WAKE_ATTEMPT BASECRADLE_WAKE_ATTEMPTS
 	fi
 	shift 2
 	# Which quick try of that attempt this is (#533), on the same terms again.
 	if [[ -n ${1:-} ]]; then
 		export BASECRADLE_WAKE_TRY="$1" BASECRADLE_WAKE_TRIES="$2"
+	else
+		unset BASECRADLE_WAKE_TRY BASECRADLE_WAKE_TRIES
 	fi
 	shift 2
 	# What of agent.env may reach the program the wake runs, once it has loaded.
