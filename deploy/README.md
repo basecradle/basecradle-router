@@ -1223,7 +1223,8 @@ sudo /opt/basecradle-router/bin/discard-wakes --agent <slug> --reason "<why>"
   names the command. `BASECRADLE_ROUTER_CONTROL_SOCKET` moves it (`none` opens none, for a laptop).
 - **Exit codes**: `0` discarded, `3` nothing was waiting, `69` the daemon was unreachable or refused,
   `75` the request was sent and its answer was lost, `77` not root, `2` usage (a missing or refused
-  `--agent` or `--reason`). Nothing is discarded on `3`, `69`, `77` or `2`. On `75` the outcome is
+  `--agent` or `--reason`). Nothing is discarded on `3`, `69`, `77` or `2`; `69` includes a daemon that
+  cannot write `wake-retries.json`, since a discard the file does not hold would run after a restart. On `75` the outcome is
   unknown: read `event=wakes_discarded agent=<slug>` in the journal before running it again.
 
 ```

@@ -67,9 +67,12 @@ retries, never a wake.
 from __future__ import annotations
 
 import contextvars
+import heapq
+import itertools
 import json
 import logging
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -119,12 +122,70 @@ def _instant(at: datetime) -> str:
     return at.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
-def _thread_timer(delay: float, fire: Callable[[], None]) -> Callable[[], None]:
-    """The daemon's :data:`Arm`: a daemon thread, so a waiting retry never holds up exit."""
-    timer = threading.Timer(delay, fire)
-    timer.daemon = True
-    timer.start()
-    return timer.cancel
+class _Clock:
+    """The daemon's :data:`Arm`: one thread that fires everything waiting, each when it is due.
+
+    One thread for the life of the schedule, never one per wait. A wait armed on a thread of
+    its own is lost when that thread cannot start (the unit's task limit also counts every
+    wake's processes), and a paused agent whose poll is lost waits for good, with nothing to
+    say so. Here an arming starts nothing, so it cannot fail. It is a daemon thread, so a wait
+    never holds up exit. What it fires is short: a lock read, and a hand-off to a queue.
+    """
+
+    def __init__(self) -> None:
+        self._due: list[tuple[float, int, Callable[[], None]]] = []
+        self._live: set[int] = set()
+        self._ids = itertools.count()
+        self._changed = threading.Condition()
+        self._thread: threading.Thread | None = None
+
+    def __call__(self, delay: float, fire: Callable[[], None]) -> Callable[[], None]:
+        with self._changed:
+            number = next(self._ids)
+            heapq.heappush(self._due, (time.monotonic() + delay, number, fire))
+            self._live.add(number)
+            self._changed.notify_all()
+        return lambda: self._cancel(number)
+
+    def _cancel(self, number: int) -> None:
+        with self._changed:
+            self._live.discard(number)
+            self._changed.notify_all()
+
+    def start(self) -> None:
+        """Begin firing, at the daemon's start, so a thread that cannot start stops the boot."""
+        with self._changed:
+            if self._thread is not None:
+                return
+            thread = threading.Thread(target=self._run, name="wake-clock", daemon=True)
+            thread.start()  # it waits for this lock, and so reads the next line's value
+            self._thread = thread
+
+    def stop(self) -> None:
+        """Fire nothing more until the next :meth:`start`."""
+        with self._changed:
+            self._thread = None
+            self._changed.notify_all()
+
+    def _run(self) -> None:
+        me = threading.current_thread()
+        while True:
+            with self._changed:
+                while True:
+                    if self._thread is not me:
+                        return
+                    while self._due and self._due[0][1] not in self._live:
+                        heapq.heappop(self._due)  # cancelled
+                    wait = self._due[0][0] - time.monotonic() if self._due else None
+                    if wait is not None and wait <= 0:
+                        break
+                    self._changed.wait(wait)
+                _, number, fire = heapq.heappop(self._due)
+                self._live.discard(number)
+            try:
+                fire()
+            except Exception:  # noqa: BLE001 — one wait's defect must never end the others
+                logger.exception("event=wake_clock_failed")
 
 
 @dataclass(frozen=True, slots=True)
@@ -185,7 +246,7 @@ class _Waiting:
 class RetrySchedule:
     """The deliveries waiting for a retry — see the module docstring.
 
-    Thread-safe: consulted and changed from the wake threads and fired from timer threads,
+    Thread-safe: consulted and changed from the wake threads and fired from the clock's thread,
     under one lock held for a dictionary operation and the file write, never across a wake.
     Keyed by the agent and :attr:`~basecradle_router.models.Event.dedup_key`, so a delivery
     is one schedule however many agents a platform event reaches.
@@ -197,7 +258,7 @@ class RetrySchedule:
         *,
         delays: tuple[float, ...] = DEFAULT_DELAYS,
         resolve: Resolve | None = None,
-        arm: Arm = _thread_timer,
+        arm: Arm | None = None,
         now: Callable[[], datetime] = _utcnow,
         pause_poll: float = DEFAULT_PAUSE_POLL,
     ) -> None:
@@ -207,7 +268,9 @@ class RetrySchedule:
             raise ValueError(f"a pause poll is positive, got {pause_poll}")
         self.path = path
         self._delays = delays
-        self._arm = arm
+        #: The daemon's own clock, or ``None`` when a test fires what is armed by hand.
+        self._clock = _Clock() if arm is None else None
+        self._arm: Arm = arm or self._clock  # type: ignore[assignment]
         self._now = now
         self._pause_poll = pause_poll
         self._lock = threading.Lock()
@@ -334,14 +397,28 @@ class RetrySchedule:
         and is never taken; nor is anything of another agent. Nor is a dispatch already under
         way when it runs, which has not met the lock yet: like a delivery queued behind a
         running wake, it pauses if it meets a held lock, and a discard after that takes it.
-        The file is written once.
+
+        The file is written once, and first: when it cannot be written this raises
+        :class:`OSError` and nothing is discarded. A discard the file does not hold would come
+        back at the next start, after the journal said it was thrown away.
         """
         with self._lock:
+            taken = {
+                key: waiting
+                for key, waiting in self._waiting.items()
+                if key[0] == agent_key and not waiting.running
+            }
+            if not taken:
+                return []
+            before = self._waiting
+            self._waiting = {key: w for key, w in before.items() if key not in taken}
+            try:
+                self._write_locked()
+            except OSError:
+                self._waiting = before
+                raise
             thrown: list[Discarded] = []
-            for key, waiting in list(self._waiting.items()):
-                if key[0] != agent_key or waiting.running:
-                    continue
-                del self._waiting[key]
+            for key, waiting in taken.items():
                 if waiting.cancel is not None:
                     waiting.cancel()
                     waiting.cancel = None
@@ -355,9 +432,7 @@ class RetrySchedule:
                         queued=waiting.due,
                     )
                 )
-            if thrown:
-                self._reap_poll_locked(agent_key)
-                self._flush_locked()
+            self._reap_poll_locked(agent_key)
         return thrown
 
     def settle(self, agent_key: str, event: Event) -> None:
@@ -385,6 +460,8 @@ class RetrySchedule:
         Without it, a paused delivery is submitted at each poll and its dispatch pauses it
         again. An agent with deliveries paused at its lock is polled at once.
         """
+        if self._clock is not None:
+            self._clock.start()
         with self._lock:
             self._submit = submit
             self._held = held
@@ -398,6 +475,8 @@ class RetrySchedule:
 
     def stop(self) -> None:
         """Fire nothing more. What is waiting stays in the file for the next start."""
+        if self._clock is not None:
+            self._clock.stop()
         with self._lock:
             self._submit = None
             for waiting in self._waiting.values():
@@ -451,12 +530,12 @@ class RetrySchedule:
                 context=contextvars.copy_context(),
             )
             self._waiting[key] = waiting
+            self._flush_locked()  # on disk first, so nothing after this can lose it
             if self._submit is not None:
                 if at_lock:
                     self._poll_locked(key[0], self._pause_poll)
                 else:
                     self._arm_locked(key, waiting)
-            self._flush_locked()
         return Scheduled(WakeAttempt(number, self.attempts), delay, retry_at)
 
     def _arm_locked(self, key: tuple[str, str], waiting: _Waiting) -> None:
@@ -627,6 +706,19 @@ class RetrySchedule:
 
     def _flush_locked(self) -> None:
         """Write what is waiting, whole. Caller holds ``_lock``. Never raises."""
+        try:
+            self._write_locked()
+        except OSError as exc:
+            if not self._write_failed:
+                self._write_failed = True
+                logger.warning(
+                    "event=wake_retries_write_failed %s "
+                    "(waiting retries are now in memory only, and a restart loses them)",
+                    log_fields(path=self.path, detail=exc),
+                )
+
+    def _write_locked(self) -> None:
+        """:meth:`_flush_locked`, raising :class:`OSError` when the file cannot be written."""
         if self.path is None:
             return
         document = {
@@ -649,22 +741,14 @@ class RetrySchedule:
                 for (agent, _), waiting in sorted(self._waiting.items())
             ],
         }
-        try:
-            # 0600: it names timelines and triggers, and nothing but this daemon reads it.
-            statefile.atomic_write(
-                self.path,
-                json.dumps(document, indent=2, sort_keys=True),
-                prefix=_TEMP_PREFIX,
-                mode=0o600,
-            )
-        except OSError as exc:
-            if not self._write_failed:
-                self._write_failed = True
-                logger.warning(
-                    "event=wake_retries_write_failed %s "
-                    "(waiting retries are now in memory only, and a restart loses them)",
-                    log_fields(path=self.path, detail=exc),
-                )
+        # 0600: it names timelines and triggers, and nothing but this daemon reads it.
+        statefile.atomic_write(
+            self.path,
+            json.dumps(document, indent=2, sort_keys=True),
+            prefix=_TEMP_PREFIX,
+            mode=0o600,
+        )
+        self._write_failed = False  # so a file that breaks again says so again
 
 
 def _load(path: str) -> list[dict]:

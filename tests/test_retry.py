@@ -27,6 +27,7 @@ import itertools
 import json
 import logging
 import os
+import threading
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -40,6 +41,7 @@ from basecradle_router.evidence import EvidenceStore
 from basecradle_router.models import Agent, Event, EventKind, IssueRef, Recipient, WakeKind
 from basecradle_router.pipeline import Outcome, Pipeline, PipelineResult, Stage
 from basecradle_router.retry import DEFAULT_DELAYS, RetrySchedule
+from basecradle_router.retry import _Clock as _DaemonClock
 from basecradle_router.routes import RouteRegistry
 from basecradle_router.wake import (
     ATTEMPT_ENV,
@@ -913,6 +915,130 @@ def test_a_discard_is_written_so_a_restart_restores_nothing(tmp_path: Path) -> N
     assert json.loads(Path(path).read_text())["retries"] == []
     rig.retries.stop()
     assert rig.schedule(path).waiting() == []
+
+
+def test_a_discard_that_cannot_be_written_discards_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    # The old file would still hold them, and the next start would run what the journal said
+    # was thrown away. So the operator is told, and everything waits exactly as it did.
+    path = str(tmp_path / "wake-retries.json")
+    rig = _Rig(_Waker(), path=path)
+    events = _paused(rig, 2)
+    saved = Path(path).read_text()
+
+    def full(*_args: object, **_kwargs: object) -> None:
+        raise OSError(28, "No space left on device")
+
+    with monkeypatch.context() as broken, caplog.at_level(logging.INFO):
+        broken.setattr("basecradle_router.statefile.atomic_write", full)
+        with pytest.raises(OSError, match="No space left"):
+            rig.pipeline.discard("nova", reason="flush after the roll", by="john")
+    assert _lines(caplog, "decision=discarded") == _lines(caplog, "event=wakes_discarded") == []
+    assert Path(path).read_text() == saved
+    assert [w[1] for w in rig.retries.waiting()] == sorted(e.delivery_id for e in events)
+    rig.lock.held = False
+    rig.released(10)
+    assert len(rig.waker.calls) == 2
+
+
+def test_a_waiting_delivery_is_on_disk_before_it_is_armed(tmp_path: Path) -> None:
+    path = tmp_path / "wake-retries.json"
+    held_when_armed: list[int] = []
+
+    def arm(_delay: float, _fire: object) -> Callable[[], None]:
+        held_when_armed.append(len(json.loads(path.read_text())["retries"]))
+        return lambda: None
+
+    schedule = RetrySchedule(str(path), arm=arm, now=lambda: START)
+    schedule.start(lambda _a, _e: None)
+    schedule.schedule(NOVA, _event(), WakeAttempt(1, 4))
+    schedule.pause(NOVA, _event(), WakeAttempt(1, 4))
+    assert held_when_armed == [1, 2]
+
+
+def test_the_write_warning_comes_back_when_the_file_breaks_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    schedule = RetrySchedule(str(tmp_path / "w.json"), arm=_Timers(), now=lambda: START)
+
+    def full(*_args: object, **_kwargs: object) -> None:
+        raise OSError(28, "No space left on device")
+
+    for expected in (1, 2):
+        with monkeypatch.context() as broken:
+            broken.setattr("basecradle_router.statefile.atomic_write", full)
+            schedule.schedule(NOVA, _event(), WakeAttempt(1, 4))
+            schedule.schedule(NOVA, _event(), WakeAttempt(1, 4))
+        assert len(_lines(caplog, "event=wake_retries_write_failed")) == expected
+        schedule.schedule(NOVA, _event(), WakeAttempt(1, 4))
+
+
+# --- the daemon's own clock -----------------------------------------------------------------------
+
+
+def test_the_clock_fires_each_wait_when_due_and_none_it_was_told_to_cancel(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    clock = _DaemonClock()
+    fired: list[str] = []
+    done = threading.Event()
+    clock(0.06, lambda: (fired.append("last"), done.set()))
+    clock(0.0, lambda: fired.append("first"))
+    clock(0.02, lambda: 1 / 0)  # a defect in one ends no other
+    clock(0.04, lambda: fired.append("cancelled"))()
+    assert fired == []  # nothing before it is started
+    clock.start()
+    try:
+        assert done.wait(10)
+    finally:
+        clock.stop()
+    assert fired == ["first", "last"]
+    assert len(_lines(caplog, "event=wake_clock_failed")) == 1
+
+
+def test_a_paused_agents_poll_needs_no_new_thread(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A box at its task limit can start no thread. A wait that needed one would be lost there,
+    # and the agent's paused wakes with it, long after the lock cleared.
+    reads: list[str] = []
+    back = threading.Event()
+
+    def held(agent: str) -> bool:
+        reads.append(agent)
+        return len(reads) < 3
+
+    schedule = RetrySchedule(pause_poll=0.01)
+    schedule.start(lambda _a, _e: back.set(), held=held)
+
+    def refuse(_thread: threading.Thread) -> None:
+        raise RuntimeError("can't start new thread")
+
+    try:
+        with monkeypatch.context() as limited:
+            limited.setattr(threading.Thread, "start", refuse)
+            schedule.pause(NOVA, _event(), WakeAttempt(1, 4))
+            assert back.wait(10)
+    finally:
+        schedule.stop()
+    assert reads == ["nova"] * 3
+
+
+def test_a_stopped_clock_fires_nothing_and_a_started_one_fires_again() -> None:
+    clock = _DaemonClock()
+    fired = threading.Event()
+    clock.start()
+    thread = clock._thread
+    assert thread is not None
+    clock.stop()
+    thread.join(10)
+    assert not thread.is_alive()
+    clock(0.0, fired.set)
+    assert not fired.wait(0.05)
+    clock.start()
+    try:
+        assert fired.wait(10)
+    finally:
+        clock.stop()
 
 
 def test_a_probe_is_never_retried_and_its_exit_75_is_still_a_failure() -> None:
