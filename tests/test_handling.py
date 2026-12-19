@@ -27,11 +27,13 @@ from basecradle_router import handling
 from basecradle_router.config import Config
 from basecradle_router.handling import HANDLING_DIR, MAX_AGE, SWEEP_INTERVAL, HandlingStore
 from basecradle_router.models import Agent, Event, EventKind, Handling, Recipient, WakeKind
-from basecradle_router.pipeline import Outcome, Pipeline, Stage
+from basecradle_router.pipeline import Outcome, Pipeline, PipelineResult, Stage
+from basecradle_router.retry import RetrySchedule
 from basecradle_router.routes import BasecradleRoute, InboundRequest, RouteRegistry
 from basecradle_router.secret import Secret
 from basecradle_router.server import WebhookServer
 from basecradle_router.wake import WakeResult
+from basecradle_router.wakelock import WakeLockGuard
 
 SECRET = "bc_isk_" + "0" * 32
 TIMELINE = "01a161c5-fcbe-7528-a672-4053f306856c"
@@ -223,6 +225,34 @@ def test_a_delivery_collapsed_into_a_wake_still_leaves_its_record(
     assert result.stages[-1] == (Stage.COALESCE, Outcome.IGNORED)
     assert len(waker.seen) == 1
     assert _records(path) == [f"{LATER_ITEM}.json"]
+
+
+def test_a_delivery_that_pauses_at_a_wake_lock_has_left_its_record_for_the_wake_after(
+    pipeline: Pipeline, waker: _Waker, path: Path, tmp_path: Path
+) -> None:
+    # A paused delivery is written to disk without its instructions (#570), so the record made
+    # on receipt is the only copy the wake after the pause can read.
+    locks = tmp_path / "locks"
+    locks.mkdir()
+    lock = locks / "nova.lock"
+    until = (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()
+    lock.write_text(json.dumps({"reason": "converge", "expires_at": until}))
+    object.__setattr__(pipeline, "wake_lock", WakeLockGuard(lock_dir=str(locks)))
+    fires: list = []
+    back: list[tuple[Agent, Event]] = []
+    retries = RetrySchedule(arm=lambda _delay, fire: fires.append(fire) or (lambda: None))
+    object.__setattr__(pipeline, "retries", retries)
+    pipeline.start_retries(lambda agent, event: back.append((agent, event)))
+
+    result = pipeline.handle("basecradle", _request())
+    assert result.stages[-1] == (Stage.WAKE_LOCK, Outcome.PAUSED)
+    assert waker.seen == [] and _records(path) == [f"{ITEM}.json"]
+
+    lock.unlink()
+    fires[-1]()
+    [(agent, event)] = back
+    pipeline.execute(agent, event, PipelineResult())
+    assert waker.seen == [(DELIVERY, [f"{ITEM}.json"])]
 
 
 def test_a_repeat_of_the_delivery_leaves_the_same_file(pipeline: Pipeline, path: Path) -> None:

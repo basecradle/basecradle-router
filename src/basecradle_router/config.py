@@ -17,6 +17,7 @@ from types import MappingProxyType
 from urllib.parse import urlsplit
 
 from basecradle_router.breaker import BreakerConfig
+from basecradle_router.control import DEFAULT_CONTROL_SOCKET
 from basecradle_router.evidence import DEFAULT_EVIDENCE_FILE
 from basecradle_router.models import Agent, Recipient, WakeKind, _require_repo
 from basecradle_router.retry import DEFAULT_RETRY_FILE
@@ -47,6 +48,7 @@ _DEDUP_TTL_VAR = f"{ENV_PREFIX}DEDUP_TTL"
 _WAKE_LOCK_DIR_VAR = f"{ENV_PREFIX}WAKE_LOCK_DIR"
 _EVIDENCE_FILE_VAR = f"{ENV_PREFIX}EVIDENCE_FILE"
 _RETRY_FILE_VAR = f"{ENV_PREFIX}RETRY_FILE"
+_CONTROL_SOCKET_VAR = f"{ENV_PREFIX}CONTROL_SOCKET"
 _ADMIN_CMD_VAR = f"{ENV_PREFIX}ADMIN_CMD"
 _SELF_URL_VAR = f"{ENV_PREFIX}SELF_URL"
 
@@ -558,6 +560,24 @@ def load_retry_path(env: Mapping[str, str] | None = None) -> str | None:
     raw = env.get(_RETRY_FILE_VAR)
     if raw is None:
         return DEFAULT_RETRY_FILE
+    stripped = raw.strip()
+    if not stripped or stripped.lower() == "none":
+        return None
+    return stripped
+
+
+def load_control_socket(env: Mapping[str, str] | None = None) -> str | None:
+    """The operator's control socket, from ``BASECRADLE_ROUTER_CONTROL_SOCKET`` (#570).
+
+    Optional, defaulting to :data:`~basecradle_router.control.DEFAULT_CONTROL_SOCKET`, inside
+    the unit's ``RuntimeDirectory=``. The literal ``"none"`` (or an empty value) opens no
+    socket, for a laptop or a throwaway run: ``discard-wakes`` then cannot reach the daemon,
+    and nothing else changes.
+    """
+    env = os.environ if env is None else env
+    raw = env.get(_CONTROL_SOCKET_VAR)
+    if raw is None:
+        return DEFAULT_CONTROL_SOCKET
     stripped = raw.strip()
     if not stripped or stripped.lower() == "none":
         return None

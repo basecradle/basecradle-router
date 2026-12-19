@@ -27,6 +27,7 @@ from basecradle_router.config import (
     ConfigError,
     load_breaker_config,
     load_config,
+    load_control_socket,
     load_dedup_ttl,
     load_evidence_path,
     load_github_trusted_actors,
@@ -95,7 +96,9 @@ def create_app(
         retries=RetrySchedule(load_retry_path(env), resolve=resolve),
         handling=HandlingStore(HANDLING_DIR),
     )
-    return WebhookServer(pipeline, lanes=load_wake_lanes(env))
+    return WebhookServer(
+        pipeline, lanes=load_wake_lanes(env), control_path=load_control_socket(env)
+    )
 
 
 def build_registry(

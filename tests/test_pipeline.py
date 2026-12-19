@@ -163,10 +163,13 @@ class _StubWakeLock:
         self.decisions = decisions or {}
         self.checked: list[str] = []
 
-    def check(self, slug: str, *, source: str | None = None):
+    def check(self, slug: str, *, source: str | None = None, refuses: bool = True):
+        self.checked.append(slug)
+        return self.inspect(slug)
+
+    def inspect(self, slug: str):
         from basecradle_router.wakelock import WakeLockDecision
 
-        self.checked.append(slug)
         state = self.decisions.get(slug, WakeLockState.ABSENT)
         return WakeLockDecision(state, state.value)
 
@@ -694,9 +697,9 @@ def test_dedup_disabled_by_zero_ttl_lets_every_delivery_wake() -> None:
 # --- the NOC wake-lock interlock gates dispatch (basecradle-router#120) -----
 
 
-def test_held_wake_lock_refuses_the_wake() -> None:
-    # The NOC is converging this agent: the lock is held, so the wake is refused
-    # at the WAKE_LOCK stage — locked, then dropped, and the waker is never called.
+def test_held_wake_lock_pauses_the_wake() -> None:
+    # The NOC is converging this agent: the lock is held, so the wake pauses at the
+    # WAKE_LOCK stage (#570) — locked, then waiting, and the waker is never called.
     wake_lock = _StubWakeLock({"nova": WakeLockState.HELD})
     pipeline, waker = _pipeline(wake_lock=wake_lock)
 
@@ -707,18 +710,19 @@ def test_held_wake_lock_refuses_the_wake() -> None:
         (Stage.NORMALIZE, Outcome.OK),
         (Stage.RESOLVE, Outcome.OK),
         (Stage.LOCK, Outcome.OK),
-        (Stage.WAKE_LOCK, Outcome.IGNORED),
+        (Stage.WAKE_LOCK, Outcome.PAUSED),
     ]
     assert waker.calls == []  # no wake landed on the converging agent
+    assert [n for _, _, n, _ in pipeline.retries.waiting()] == [1]  # waiting, attempt unspent
     assert wake_lock.checked == ["nova"]  # checked by the agent's slug (harness_key)
 
 
-def test_unparseable_wake_lock_also_refuses() -> None:
-    # Present-but-malformed honours "Present = locked": refuse, same as held.
+def test_unparseable_wake_lock_also_pauses() -> None:
+    # Present-but-malformed honours "Present = locked": pause, same as held.
     wake_lock = _StubWakeLock({"nova": WakeLockState.UNPARSEABLE})
     pipeline, waker = _pipeline(wake_lock=wake_lock)
     result = pipeline.handle("github", _github_request())
-    assert result.stages[-1] == (Stage.WAKE_LOCK, Outcome.IGNORED)
+    assert result.stages[-1] == (Stage.WAKE_LOCK, Outcome.PAUSED)
     assert waker.calls == []
 
 
@@ -766,17 +770,17 @@ def test_absent_wake_lock_wakes_normally() -> None:
 
 
 def test_held_wake_lock_does_not_consume_breaker_budget() -> None:
-    # The wake-lock is checked BEFORE the breaker, so a refused wake never records
+    # The wake-lock is checked BEFORE the breaker, so a paused wake never records
     # against the breaker window: after the lock clears, full budget remains.
     breaker = WakeRateBreaker(BreakerConfig(max_wakes=2, window=60.0, cooldown=60.0))
     wake_lock = _StubWakeLock({"nova": WakeLockState.HELD})
     pipeline, waker = _pipeline(breaker=breaker, wake_lock=wake_lock)
 
-    # Three deliveries arrive while the lock is held — all refused, none counted.
+    # Three deliveries arrive while the lock is held — all paused, none counted.
     for _ in range(3):
         assert pipeline.handle("github", _github_request()).stages[-1] == (
             Stage.WAKE_LOCK,
-            Outcome.IGNORED,
+            Outcome.PAUSED,
         )
     assert waker.calls == []
 
@@ -1026,6 +1030,8 @@ def _wake_lines(caplog) -> list[str]:
         message
         for message in _pipeline_lines(caplog)
         if "event=wake_retry" in message
+        or "event=wake_paused" in message
+        or "event=wake_resumed" in message
         or any(f"stage={stage.value} " in message for stage in _WAKE_STAGES)
     ]
 
@@ -1117,6 +1123,25 @@ def _drive_a_recheck_drop() -> None:
     pipeline.execute(agent, event, queued.result)
 
 
+def _drive_a_discard_in_the_queue() -> None:
+    """A paused handoff whose time came, discarded by an operator before it started (#570)."""
+    from basecradle_router.retry import RetrySchedule
+
+    fires: list = []
+    submitted: list[tuple[Agent, Event]] = []
+    retries = RetrySchedule(arm=lambda _delay, fire: fires.append(fire) or (lambda: None))
+    retries.start(lambda agent, event: submitted.append((agent, event)))
+    wake_lock = _StubWakeLock({"nova": WakeLockState.HELD})
+    pipeline, _ = _pipeline(wake_lock=wake_lock)
+    object.__setattr__(pipeline, "retries", retries)
+    pipeline.handle("github", _github_request())
+    wake_lock.decisions.clear()
+    fires[-1]()
+    pipeline.discard("nova", reason="flush after the roll", by="john")
+    agent, event = submitted[-1]
+    pipeline.execute(agent, event, PipelineResult())
+
+
 def test_every_line_about_a_wake_names_its_source_however_that_wake_ended(caplog) -> None:
     # A refused probe and a failed probe pollute a wake-failure count exactly as a
     # successful one pollutes a duration chart, so the key rides on every outcome — not
@@ -1155,6 +1180,7 @@ def test_every_line_about_a_wake_names_its_source_however_that_wake_ended(caplog
     for name, drive in (
         ("a delivery a finished wake already read", _drive_a_coalesce),
         ("a delivery whose issue closed while it waited", _drive_a_recheck_drop),
+        ("a delivery discarded in the queue", _drive_a_discard_in_the_queue),
     ):
         caplog.clear()
         with caplog.at_level("INFO", logger="basecradle_router.pipeline"):
