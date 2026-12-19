@@ -69,7 +69,7 @@ A line may carry extra fields of its writer's own. They are listed in that produ
 | `duration` | Wall time of the unit the head names. |
 | `count` | How many of the head's subject the line accounts for. |
 | `chars` | A length in characters, never bytes. |
-| `cost` | US dollars charged for the unit. |
+| `cost` | US dollars for the unit at the vendor's rate. A free credit or a discount on the vendor's bill is never taken off. |
 | `cost_basis` | `computed` when the writer worked `cost` out from published rates. Absent when the vendor stated it. |
 | `cost_gap` | Why billed work carries no `cost`. The words are on [`cost unpriced`](#cost-unpriced). |
 | `error` | Someone else's error text, bounded. |
@@ -218,7 +218,7 @@ A tool that runs in an MCP server can cost money its caller cannot see. The serv
 
 | Key | Meaning |
 |---|---|
-| `cost` | US dollars charged for this one call, as a number. `0` when the vendor bills nothing for it. |
+| `cost` | US dollars for this one call at the vendor's rate, as a number. `0` when the vendor has no charge for that kind of call. |
 | `cost_basis` | `computed`, or absent when the vendor stated the figure. |
 | `cost_gap` | Why the call was billed and has no `cost`, in the words of [`cost unpriced`](#cost-unpriced). Never beside `cost`. |
 | `provider` | The vendor that billed. |
