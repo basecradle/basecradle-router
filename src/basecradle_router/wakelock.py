@@ -1,4 +1,4 @@
-"""The NOC wake-lock interlock — refuse to wake an agent mid-converge.
+"""The NOC wake-lock interlock — never wake an agent mid-converge; pause the wake instead.
 
 The NOC (the fleet's "AI mechanic") upgrades an agent's harness in place. While it
 converges an agent's install it must not be woken: a wake landing on a
@@ -21,24 +21,31 @@ the router already carries as :attr:`~basecradle_router.models.Agent.harness_key
 (the same key the per-agent lock and the wake-rate breaker serialize on). The lock
 path is the only contract; nothing else about the wake mechanism changes.
 
-**The decisions (and why each is safe).** Refusing a wake never loses data — the
-platform's read API is the source of truth and push is best-effort — so a refused
-wake only *pauses* the push; the agent processes the message on its next wake once
-the lock clears. That asymmetry (corrupting a converge ≫ delaying a recoverable
-push) sets the fail-direction for every edge:
+**The decisions (and why each is safe).** A held lock **pauses** a wake: the pipeline
+keeps it in the retry schedule, its attempt unspent, and runs it once the lock clears,
+removed or expired (#570; ``@origin``, 2026-12-02: "Pause is a state. Jobs wait. Nothing
+is lost."). This module decides only whether the lock holds; the waiting is
+:mod:`basecradle_router.retry`'s, the one waiting path the router has, and a paused wake
+reads the lock again through :meth:`WakeLockGuard.inspect`, so it waits in silence. Until
+#570 a first wake that met the lock was dropped, and this note already said it only
+paused; nothing produced the next wake, which is what the pause now does. The asymmetry
+(corrupting a converge ≫ delaying a wake) sets the fail-direction for every edge:
 
 - **Absent** → wake normally (the common case; no log — the happy path is silent).
-- **Held** (present and ``now < expires_at``) → **refuse**; emit
-  ``event=wake_refused reason=wake_lock_held agent=<slug>`` so the interlock is
-  visible in BetterStack Live Tail (the founder's observability requirement).
+- **Held** (present and ``now < expires_at``) → **no wake now**: a wake pauses, and the
+  pipeline writes ``event=wake_paused reason=wake_lock_held`` with its delivery; a probe,
+  which never waits, is refused, and this guard writes ``event=wake_refused
+  reason=wake_lock_held agent=<slug> source=probe``. Either way the interlock is visible
+  in BetterStack Live Tail (the founder's observability requirement).
 - **Stale** (present but ``now >= expires_at`` — the NOC died mid-converge) →
   **wake**, but emit ``event=wake_lock_stale agent=<slug>`` so a wedged converge is
   visible.
 - **Unparseable** (present but malformed JSON, or no usable ``expires_at``) →
-  **refuse** — ``Present = locked`` is the primary rule and the timestamps are only
-  the staleness *escape*; when we cannot read them we fall back to safe. Logged
-  loudly (``reason=wake_lock_unparseable``) so a NOC contract violation surfaces;
-  ``/run`` + reboot + the NOC overwriting the file keep it from wedging forever.
+  **no wake now**, as for a held lock — ``Present = locked`` is the primary rule and the
+  timestamps are only the staleness *escape*; when we cannot read them we fall back to
+  safe. Logged loudly (``reason=wake_lock_unparseable``, on the pause line or the probe's
+  refusal) so a NOC contract violation surfaces; ``/run`` + reboot + the NOC overwriting
+  the file keep it from wedging forever.
 - **Unreadable** (a ``PermissionError``/``OSError`` reading the lock — a *deployment*
   fault, not a per-agent one) → **wake** (fail-open) with a loud ``ERROR``. Wedging
   every wake on a perms misconfiguration would be far worse than the interlock being
@@ -72,8 +79,9 @@ DEFAULT_LOCK_DIR = "/run/basecradle-noc/wake-locks"
 class WakeLockState(Enum):
     """The outcome of one :meth:`WakeLockGuard.check`.
 
-    ``ABSENT``/``STALE``/``UNREADABLE`` permit the wake; ``HELD``/``UNPARSEABLE``
-    refuse it. See the module docstring for why each edge fails the way it does.
+    ``ABSENT``/``STALE``/``UNREADABLE`` permit the wake; ``HELD``/``UNPARSEABLE`` hold
+    it: a wake pauses, a probe is refused. See the module docstring for why each edge
+    fails the way it does.
     """
 
     ABSENT = "absent"
@@ -113,13 +121,18 @@ class WakeLockDecision:
     def should_wake(self) -> bool:
         return self.state in _WAKE_STATES
 
+    @property
+    def code(self) -> str:
+        """The verdict as a ``reason=`` value: ``wake_lock_held``, ``wake_lock_unparseable``."""
+        return f"wake_lock_{self.state.value}"
+
 
 def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
 
 def _unparseable(reason: str) -> WakeLockDecision:
-    # Present but unreadable as a lock: honour ``Present = locked`` and refuse. The
+    # Present but unreadable as a lock: honour ``Present = locked``: no wake now. The
     # loud line is emitted by ``check`` so the NOC contract violation surfaces in Live
     # Tail on the wake path, and stays silent on the self-test's read-only pass.
     return WakeLockDecision(
@@ -175,8 +188,17 @@ class WakeLockGuard:
         """
         return os.path.join(self.lock_dir, f"{slug}.lock")
 
-    def check(self, slug: str, *, source: str | None = None) -> WakeLockDecision:
+    def check(
+        self, slug: str, *, source: str | None = None, refuses: bool = True
+    ) -> WakeLockDecision:
         """Decide the wake's fate for ``slug``, logging the decision. The wake path.
+
+        ``refuses`` says what a held or unparseable lock does to the wake being decided. A
+        probe is refused (the default), and this guard writes its ``event=wake_refused``
+        line. Every other wake pauses (#570), and its one ``event=wake_paused`` line is the
+        pipeline's, because only the pipeline holds the delivery it is about; so with
+        ``refuses=False`` the guard writes nothing for those two verdicts. The
+        ``wake_lock_unreadable`` and ``wake_lock_stale`` lines are written either way.
 
         ``source`` is the route the wake being decided arrived on. It rides the two
         ``event=wake_refused`` lines, because a refusal is a line *about that wake*, and
@@ -207,7 +229,7 @@ class WakeLockGuard:
                 paint("event=wake_lock_unreadable"),
                 log_fields(agent=slug, detail=decision.reason),
             )
-        elif state is WakeLockState.HELD:
+        elif state is WakeLockState.HELD and refuses:
             logger.warning(
                 "%s %s",
                 paint("event=wake_refused"),
@@ -225,7 +247,7 @@ class WakeLockGuard:
                 paint("event=wake_lock_stale"),
                 log_fields(agent=slug, expires_at=decision.expires_at),
             )
-        elif state is WakeLockState.UNPARSEABLE:
+        elif state is WakeLockState.UNPARSEABLE and refuses:
             logger.warning(
                 "%s %s",
                 paint("event=wake_refused"),
@@ -283,7 +305,7 @@ class WakeLockGuard:
 
         until = expires_at.isoformat()
         if self.now() < expires_at:
-            # A valid, live lock: the NOC is converging this agent. Refuse the wake.
+            # A valid, live lock: the NOC is converging this agent. No wake now.
             reason = data.get("reason")
             return WakeLockDecision(
                 WakeLockState.HELD,
