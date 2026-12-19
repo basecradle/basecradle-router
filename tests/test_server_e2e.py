@@ -16,8 +16,11 @@ import hmac
 import io
 import json
 import logging
+import subprocess
+import sys
 import threading
 from datetime import datetime, timezone
+from pathlib import Path
 from types import MappingProxyType
 
 from basecradle_router.breaker import BreakerConfig, WakeRateBreaker
@@ -521,6 +524,33 @@ def test_configure_logging_is_idempotent_no_duplicate_handlers() -> None:
         assert len(tagged) == 1
 
     _with_clean_package_logger(check)
+
+
+def test_a_daemon_that_cannot_fire_waiting_wakes_exits_rather_than_serve(
+    tmp_path: Path,
+) -> None:
+    # Under the real uvicorn, with the unit's own settings: an exception raised from the
+    # lifespan reads to it as an app with no lifespan, and it would serve on with every
+    # paused wake waiting for good (#570).
+    script = tmp_path / "boot.py"
+    script.write_text(
+        "import sys, uvicorn\n"
+        "from basecradle_router.config import Config\n"
+        "from basecradle_router.pipeline import Pipeline\n"
+        "from basecradle_router.retry import _Clock\n"
+        "from basecradle_router.routes import RouteRegistry\n"
+        "from basecradle_router.server import WebhookServer\n"
+        "def refuse(self):\n"
+        '    raise RuntimeError("can\'t start new thread")\n'
+        "_Clock.start = refuse\n"
+        "config = Config({}, frozenset(), {})\n"
+        "app = WebhookServer(Pipeline(RouteRegistry(), config, waker=None))\n"
+        "uvicorn.run(app, host='127.0.0.1', port=0)\n"
+    )
+    done = subprocess.run([sys.executable, str(script)], capture_output=True, text=True, timeout=30)
+    assert done.returncode != 0
+    assert "event=startup_failed" in done.stdout + done.stderr
+    assert "Uvicorn running" not in done.stdout + done.stderr
 
 
 def test_lifespan_startup_configures_logging() -> None:

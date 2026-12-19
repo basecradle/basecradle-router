@@ -153,7 +153,7 @@ class _Clock:
             self._changed.notify_all()
 
     def start(self) -> None:
-        """Begin firing, at the daemon's start, so a thread that cannot start stops the boot."""
+        """Begin firing. Raises when the thread cannot start, and the daemon's boot then fails."""
         with self._changed:
             if self._thread is not None:
                 return

@@ -73,6 +73,7 @@ Every other `event=` line the router writes. Each carries the fields its code gi
 | Line | Level | What It Says |
 |---|---|---|
 | `event=startup` | `INFO` | The daemon started, with its routes, agents and settings. |
+| `event=startup_failed` | `ERROR` | The daemon could not begin firing waiting deliveries, so it exits rather than serve without them, with its frames. systemd starts it again. |
 | `event=route_config` | `INFO` | One route's settings at start. |
 | `event=freeze_selftest` | `INFO`, `WARNING`, `ERROR` | The boot check that the NOC's wake locks can be read, run as the daemon's own user. |
 | `event=evidence_write_failed`, `event=evidence_unreadable` | `WARNING` | The evidence store could not be written or read; it runs in memory. |

@@ -516,7 +516,15 @@ class WebhookServer:
                 # routes a retry's recheck reads are warm. A retry is a delivery again, so it
                 # goes to the scheduler like one.
                 # Each paused one polls the wake lock and comes back when it clears (#570).
-                self.pipeline.start_retries(self._submit_retry)
+                try:
+                    self.pipeline.start_retries(self._submit_retry)
+                except Exception as exc:  # noqa: BLE001 — no clock, no waiting wake ever runs
+                    # Said in the protocol, never raised: uvicorn reads an exception here as an
+                    # app with no lifespan and serves on, and every wake that waits would wait
+                    # for good. Told so, it exits, and systemd starts the daemon again.
+                    logger.exception("event=startup_failed")
+                    await send({"type": "lifespan.startup.failed", "message": str(exc)})
+                    return
                 # Then open the operator's discard: what it throws away is now armed.
                 if self._control is not None:
                     self._control.start()
