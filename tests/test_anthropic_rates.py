@@ -56,7 +56,7 @@ def test_the_table_reproduces_claude_codes_own_figure(case: str, model: str, fig
     assert price.cost + searches == pytest.approx(figures["costUSD"], abs=1e-9)
 
 
-#: Anthropic's pricing page, "Model pricing", typed by hand from the page (read 2026-11-21), never
+#: Anthropic's pricing page, "Model pricing", typed by hand from the page (read 2026-12-21), never
 #: copied from the table: (input, 5-minute write, 1-hour write, cache hit, output) in USD per
 #: million tokens. Claude Haiku 5.5's second row is the page's "for prompts over 100,000 tokens".
 LONG = " over 100k"
@@ -64,12 +64,14 @@ PAGE = {
     "claude-fable-5-2": (8.0, 10.0, 16.0, 0.20, 40.0),
     "claude-fable-5-1": (10.0, 12.50, 20.0, 0.25, 50.0),
     "claude-fable-5": (10.0, 12.50, 20.0, 1.0, 50.0),
+    "claude-opus-5-6": (4.0, 5.0, 8.0, 0.20, 20.0),
     "claude-opus-5-5": (4.0, 5.0, 8.0, 0.20, 20.0),
     "claude-opus-5": (5.0, 6.25, 10.0, 0.50, 25.0),
     "claude-opus-4-8": (5.0, 6.25, 10.0, 0.50, 25.0),
     "claude-opus-4-7": (5.0, 6.25, 10.0, 0.50, 25.0),
     "claude-opus-4-6": (5.0, 6.25, 10.0, 0.50, 25.0),
     "claude-opus-4-5": (5.0, 6.25, 10.0, 0.50, 25.0),
+    "claude-sonnet-5-6": (2.0, 2.50, 4.0, 0.10, 10.0),
     "claude-sonnet-5-5": (2.0, 2.50, 4.0, 0.10, 10.0),
     "claude-sonnet-5": (2.0, 2.50, 4.0, 0.20, 10.0),
     "claude-sonnet-4-6": (3.0, 3.75, 6.0, 0.30, 15.0),
@@ -206,6 +208,7 @@ def test_usage_that_states_no_counts_is_none(usage) -> None:
 @pytest.mark.parametrize(
     ("model", "id"),
     [
+        ("claude-opus-5-6[1m]", "claude-opus-5-6"),
         ("claude-opus-5-5[1m]", "claude-opus-5-5"),
         ("Claude-Opus-5-5", "claude-opus-5-5"),
         ("claude-haiku-4-5-20251001", "claude-haiku-4-5"),
