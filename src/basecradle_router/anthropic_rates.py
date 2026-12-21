@@ -39,7 +39,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 #: Where every number in this module was read, and when.
-SOURCE = "https://platform.claude.com/docs/en/about-claude/pricing (read 2026-11-21)"
+SOURCE = "https://platform.claude.com/docs/en/about-claude/pricing (read 2026-12-21)"
 
 #: On Claude Haiku 5.5, a request whose prompt is over this many tokens pays the higher row for all
 #: of them. Claude 4.6 and later are otherwise priced flat across their whole 1M window.
@@ -96,8 +96,9 @@ class Rates:
 #: Model id → its rates, transcribed from :data:`SOURCE`, "Model pricing". Every model the page
 #: lists that a fleet agent can run on Anthropic's API has a row. Left out: Claude Mythos, limited
 #: to organizations verified through Anthropic's own programs, and the models the page marks retired
-#: (Opus 4.1, Opus 4, Sonnet 4). A dated snapshot of an id (``claude-haiku-4-5-20251001``) is
-#: priced as that id.
+#: (Opus 4.1, Opus 4, Sonnet 4). Sonnet 4.5, marked retired since its row was written, keeps the
+#: row: the page still states its price. A dated snapshot of an id
+#: (``claude-haiku-4-5-20251001``) is priced as that id.
 #:
 #: The models before Claude 4.6 reject ``inference_geo`` (the page: "a request that includes the
 #: parameter returns a 400 error"), and are priced only up to :data:`PRE_4_6_CONTEXT_WINDOW`.
@@ -108,12 +109,14 @@ RATES: Mapping[str, Rates] = MappingProxyType(
         "claude-fable-5-2": Rates(Tier(8.0, 10.0, 16.0, 0.20, 40.0)),
         "claude-fable-5-1": Rates(Tier(10.0, 12.50, 20.0, 0.25, 50.0)),
         "claude-fable-5": Rates(Tier(10.0, 12.50, 20.0, 1.0, 50.0)),
+        "claude-opus-5-6": Rates(Tier(4.0, 5.0, 8.0, 0.20, 20.0)),
         "claude-opus-5-5": Rates(Tier(4.0, 5.0, 8.0, 0.20, 20.0)),
         "claude-opus-5": Rates(Tier(5.0, 6.25, 10.0, 0.50, 25.0)),
         "claude-opus-4-8": Rates(Tier(5.0, 6.25, 10.0, 0.50, 25.0)),
         "claude-opus-4-7": Rates(Tier(5.0, 6.25, 10.0, 0.50, 25.0)),
         "claude-opus-4-6": Rates(Tier(5.0, 6.25, 10.0, 0.50, 25.0)),
         "claude-opus-4-5": Rates(Tier(5.0, 6.25, 10.0, 0.50, 25.0), priced_up_to=_PRE_4_6),
+        "claude-sonnet-5-6": Rates(Tier(2.0, 2.50, 4.0, 0.10, 10.0)),
         "claude-sonnet-5-5": Rates(Tier(2.0, 2.50, 4.0, 0.10, 10.0)),
         "claude-sonnet-5": Rates(Tier(2.0, 2.50, 4.0, 0.20, 10.0)),
         "claude-sonnet-4-6": Rates(Tier(3.0, 3.75, 6.0, 0.30, 15.0)),
