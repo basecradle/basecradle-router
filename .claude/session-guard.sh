@@ -742,7 +742,8 @@ adopt_orphaned_desktop() {  # adopt_orphaned_desktop <records>
 # such as `rapportd` (Continuity) runs for hours and rotates its ephemeral port, so by address alone
 # it read as session-started and blocked self-exit with `kill <a system daemon>` as the only repair
 # (basecradle-noc#1073). Read off the kernel, like the rest of this guard: nobody has to have written
-# anything down. `lsof` absent means "we could not look", which is never clean.
+# anything down. `lsof` absent means "we could not look", which is never clean. The one new listener
+# that is never a leftover is the session's own `claude` process: `is_own_claude`, below.
 has_lsof() { command -v lsof >/dev/null 2>&1; }
 # `lsof` exits 1 both when nothing matches and when it fails, so its status alone cannot tell an
 # empty census from a broken one (basecradle#707 (a)). Measured on macOS's lsof 4.91: "no listeners"
@@ -798,7 +799,8 @@ PROC_START_SLACK_SECONDS=2
 # dev server too, and each one blocked the exit of whichever builder left first. The chain is the
 # kernel's own record of who started a process, so it is read, never trusted from a report:
 #
-#   mine       the chain passes through this session's own `claude` (a nested `claude` under it too)
+#   mine       the chain passes through this session's own `claude` (a nested `claude` under it too).
+#              That process itself never reaches this walk: `is_own_claude` excuses it first
 #   sibling    it passes through another `claude` and never this one: a concurrent session's
 #   outside    no `claude` at all, and the chain is whole: its top, the child of launchd, leads its
 #              own process group, which is how launchd starts everything it starts (a Terminal the
@@ -844,6 +846,18 @@ attribute_pid() {
   else
     printf 'cut\t%s\n' "${comm:-pid $pid}"
   fi
+}
+
+# THE SESSION'S OWN `claude` IS NOT A LEFTOVER (basecradle-noc#2112, @origin 2026-12-21). Claude Code
+# opens a loopback port in its own process, and when it opened it after the SessionStart baseline
+# `check` refused the exit with `kill <this session>` as the repair. That port closes with the process,
+# so it cannot outlive the session. Only the process the session key names is excused, its pid and its
+# start time both: a child or any descendant of it still counts, and a session whose key names no
+# `claude` process excuses nothing.
+is_own_claude() {
+  local ident
+  ident="$(proc_identity "$1")" || return 1
+  [ "$SESSION_KEY" = "claude-$ident" ]
 }
 
 describe_container() { docker ps -a --no-trunc --filter "id=$1" --format '{{.Image}} ({{.Status}})' 2>/dev/null | sed -n 1p; }
@@ -1428,6 +1442,10 @@ cmd_check() {
     if [ -n "$new_rows" ]; then
       while IFS=$'\t' read -r cmd addr pid; do
         [ -n "${pid:-}" ] || continue
+        if is_own_claude "$pid"; then
+          echo "session-guard: excused: $cmd (pid $pid) on $addr is this session's own claude process — its port closes when the session ends."
+          continue
+        fi
         if ! started="$(proc_started_epoch "$pid")"; then
           finding "a new listener's process start time could not be read: $cmd (pid $pid) on $addr — so nothing here can say whether this session started it." \
                   "re-run .claude/session-guard.sh check; if it persists, check by hand (ps -o lstart= -p $pid) and stop it only if this session started it"

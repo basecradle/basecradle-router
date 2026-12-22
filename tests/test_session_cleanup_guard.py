@@ -1463,6 +1463,8 @@ PROCS = {
     "9140": {"ppid": OWN, "command": "claude -p 'serve it'"},
 }
 LISTENERS = {
+    # Claude Code's own loopback port, under the version string its process is named (#2112)
+    OWN: [OWN, "2.1.354", "127.0.0.1:52815"],
     "5150": ["5150", "node", "127.0.0.1:3000"],
     "6150": ["6150", "python3.1", "127.0.0.1:52811"],
     "7150": ["7150", "ruby", "127.0.0.1:3001"],
@@ -1493,6 +1495,39 @@ def test_a_listener_this_sessions_claude_started_blocks_the_exit(lab):
     assert got.returncode == 1
     assert "node (pid 5150) on 127.0.0.1:3000" in _findings(got.stdout)
     assert "kill 5150" in got.stdout
+
+
+def test_this_sessions_own_claude_listening_is_excused_and_named(lab):
+    """#2112: Claude Code opened its own loopback port after the baseline, and the only repair
+    offered was to kill the session. The port closes with the process, so it is no leftover."""
+    _, got = _attributed_check(lab, OWN)
+    assert got.returncode == 0, got.stdout
+    assert "not-clean" not in got.stdout
+    assert (
+        f"excused: 2.1.354 (pid {OWN}) on 127.0.0.1:52815 is this session's own claude process"
+        in got.stdout
+    )
+    assert f"kill {OWN}" not in got.stdout
+
+
+def test_excusing_this_sessions_claude_never_excuses_what_it_started(lab):
+    """Only that one process: its dev server, and a ``claude -p`` it ran (a claude, and a child of
+    it, but not the process the session key names), each still block beside the excused port."""
+    nested = ["9140", "2.1.354", "127.0.0.1:52816"]
+    lab_obj, got = _attributed_check(lab, OWN, "5150")
+    assert got.returncode == 1
+    assert "node (pid 5150) on 127.0.0.1:3000" in _findings(got.stdout)
+    assert f"pid {OWN}" not in _findings(got.stdout)
+    (began,) = (int(f.read_text()) for f in lab_obj.state_root.glob("*/began_epoch"))
+    lab_obj.mutate(
+        listeners=[LISTENERS[OWN], nested],
+        proc_start={OWN: began + 5, "9140": began + 5},
+        lstart={OWN: 1792656776, "9140": 1792656776},
+    )
+    got = lab_obj.run("check")
+    assert got.returncode == 1
+    assert "2.1.354 (pid 9140) on 127.0.0.1:52816" in _findings(got.stdout)
+    assert f"pid {OWN}" not in _findings(got.stdout)
 
 
 def test_a_sibling_sessions_listener_is_named_and_never_blocks_the_exit(lab):
@@ -1561,6 +1596,14 @@ def test_a_session_that_cannot_name_its_own_claude_excuses_nothing(lab):
     assert got.returncode == 1
     assert "python3.1 (pid 6150) on 127.0.0.1:52811" in _findings(got.stdout)
     assert "own claude process could not be found" in got.stdout
+
+
+def test_a_session_that_cannot_name_its_own_claude_does_not_excuse_a_claude(lab):
+    """The same listener #2112 excuses, in a session with no CLAUDE_PID: it could be anyone's."""
+    _, got = _attributed_check(lab, OWN, claude_pid=None)
+    assert got.returncode == 1
+    assert f"2.1.354 (pid {OWN}) on 127.0.0.1:52815" in _findings(got.stdout)
+    assert "excused" not in got.stdout.replace("no listener is excused", "")
 
 
 def test_the_census_is_printed_and_only_this_sessions_share_refuses(lab):
