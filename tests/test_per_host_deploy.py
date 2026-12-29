@@ -52,8 +52,8 @@ INGEST_HOSTS = {
 #: Each host's reboot window: the one value its reboot timer differs by, and its slot in
 #: the fleet's reboot stagger registry (basecradle/basecradle → provision-server §2.3). The
 #: capital assigns the slot; this table only mirrors it, so a slot moves here when the
-#: registry moves. ai's is 5:47 AM Central, DST-tracking; red's is 07:47 UTC; ubuntu-1's is the
-#: interim 12:47 UTC. Each is at :47, clear of the NOC's scheduled logins (#620).
+#: registry moves. ai's is 5:47 AM Central, DST-tracking; red's is 07:47 UTC; ubuntu-1's is
+#: 12:47 UTC. Each is at :47, clear of the NOC's scheduled logins (#620).
 REBOOT_WINDOWS = {
     "ai.basecradle.com": "*-*-* 05:47:00 America/Chicago",
     "red.basecradle.com": "*-*-* 07:47:00 UTC",
