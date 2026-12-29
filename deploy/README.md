@@ -1925,9 +1925,9 @@ each host carries its own copy of all three under **`deploy/hosts/<fqdn>/`**:
 
 | Host | What it is | Better Stack source (ingest host) | Reboot window |
 |---|---|---|---|
-| `ai.basecradle.com` | the production router box | **`basecradle.com Fleet Servers`** (`s2531770.eu-fsn-3.betterstackdata.com`) | `05:00 America/Chicago` + ≤15 min |
-| `red.basecradle.com` | the red-team fleet server; daemon deployed, BaseCradle Harness agents only (the `basecradle` route, no `github`, #417) | **`basecradle.com Fleet Servers`**, shared with `ai` (`s2531770.eu-fsn-3.betterstackdata.com`) | `07:00 UTC` + ≤15 min |
-| `ubuntu-1.landfill.click` | @steve's box (Organization Landfill); no daemon deployed yet | **`landfill.click Fleet Servers`**, id 2780873 (`s2780873.eu-central-1a.betterstackdata.com`) | `12:00 UTC` + ≤15 min (interim slot) |
+| `ai.basecradle.com` | the production router box | **`basecradle.com Fleet Servers`** (`s2531770.eu-fsn-3.betterstackdata.com`) | `05:47 America/Chicago` + ≤5 min |
+| `red.basecradle.com` | the red-team fleet server; daemon deployed, BaseCradle Harness agents only (the `basecradle` route, no `github`, #417) | **`basecradle.com Fleet Servers`**, shared with `ai` (`s2531770.eu-fsn-3.betterstackdata.com`) | `07:47 UTC` + ≤5 min |
+| `ubuntu-1.landfill.click` | @steve's box (Organization Landfill); no daemon deployed yet | **`landfill.click Fleet Servers`**, id 2780873 (`s2780873.eu-central-1a.betterstackdata.com`) | `12:47 UTC` + ≤5 min (interim slot) |
 
 - **`deploy/hosts/<fqdn>/Caddyfile`** — the daemon-fronting Caddyfile, its site name the host's FQDN.
   The NOC installs it only on a box whose daemon is deployed; until then that box's bootstrap `/up`
@@ -2393,8 +2393,10 @@ Two halves, mirroring the deploy loop's "do it, then verify it" shape:
 **Automatic reboots are on.** The `basecradle-router-reboot.timer` fires daily in **each host's own
 window** — its slot in the fleet's reboot stagger registry, one `OnCalendar=` per host under
 `deploy/hosts/<fqdn>/` (#334; the table in Part 2 → *One router, many hosts* lists them), plus
-`RandomizedDelaySec=15min`. On `ai.basecradle.com` that is **5:00 AM US Central**
-(`OnCalendar=*-*-* 05:00:00 America/Chicago` — the timezone is named in the spec so it stays 5 AM Central
+`RandomizedDelaySec=5min`. Every slot is at :47, in the stretch of the hour the NOC's scheduled logins
+leave free, so an idle router's planned reboot is over before they resume (#620). On
+`ai.basecradle.com` that is **5:47 AM US Central**
+(`OnCalendar=*-*-* 05:47:00 America/Chicago` — the timezone is named in the spec so it stays 5:47 AM Central
 across DST; the box's systemd 255 supports this, vs. a fixed UTC value that would drift an hour).
 `reboot-if-required.sh` no-ops unless a reboot is actually pending, so an actual reboot happens only on the
 days an OS update staged one. This is the founder's call (issue #66): the deferral was only until the

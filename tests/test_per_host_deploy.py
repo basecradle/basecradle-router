@@ -52,12 +52,12 @@ INGEST_HOSTS = {
 #: Each host's reboot window: the one value its reboot timer differs by, and its slot in
 #: the fleet's reboot stagger registry (basecradle/basecradle → provision-server §2.3). The
 #: capital assigns the slot; this table only mirrors it, so a slot moves here when the
-#: registry moves. ai's is 5 AM Central, DST-tracking; red's is 07:00 UTC; ubuntu-1's is the
-#: interim 12:00 UTC.
+#: registry moves. ai's is 5:47 AM Central, DST-tracking; red's is 07:47 UTC; ubuntu-1's is the
+#: interim 12:47 UTC. Each is at :47, clear of the NOC's scheduled logins (#620).
 REBOOT_WINDOWS = {
-    "ai.basecradle.com": "*-*-* 05:00:00 America/Chicago",
-    "red.basecradle.com": "*-*-* 07:00:00 UTC",
-    "ubuntu-1.landfill.click": "*-*-* 12:00:00 UTC",
+    "ai.basecradle.com": "*-*-* 05:47:00 America/Chicago",
+    "red.basecradle.com": "*-*-* 07:47:00 UTC",
+    "ubuntu-1.landfill.click": "*-*-* 12:47:00 UTC",
 }
 
 #: Our own root domain. No host on it may declare an owner destination: its telemetry is ours,
@@ -336,8 +336,8 @@ def test_a_host_reboots_only_in_its_own_registry_slot(host: str) -> None:
 
 
 def test_ai_keeps_its_window() -> None:
-    # The registry's ai row is 5 AM Central plus jitter; moving it is the capital's call.
-    assert _on_calendar("ai.basecradle.com") == ["*-*-* 05:00:00 America/Chicago"]
+    # The registry's ai row is 5:47 AM Central plus jitter; moving it is the capital's call.
+    assert _on_calendar("ai.basecradle.com") == ["*-*-* 05:47:00 America/Chicago"]
 
 
 def test_no_two_hosts_share_a_reboot_window() -> None:
@@ -348,7 +348,7 @@ def test_no_two_hosts_share_a_reboot_window() -> None:
 def test_the_reboot_timer_never_catches_up_off_window() -> None:
     timer = _read(REFERENCE, REBOOT_TIMER).splitlines()
     assert "Persistent=false" in timer
-    assert "RandomizedDelaySec=15min" in timer
+    assert "RandomizedDelaySec=5min" in timer
 
 
 def test_no_reboot_window_is_shared_by_every_host() -> None:
