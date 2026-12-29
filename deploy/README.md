@@ -1927,7 +1927,7 @@ each host carries its own copy of all three under **`deploy/hosts/<fqdn>/`**:
 |---|---|---|---|
 | `ai.basecradle.com` | the production router box | **`basecradle.com Fleet Servers`** (`s2531770.eu-fsn-3.betterstackdata.com`) | `05:47 America/Chicago` + ≤5 min |
 | `red.basecradle.com` | the red-team fleet server; daemon deployed, BaseCradle Harness agents only (the `basecradle` route, no `github`, #417) | **`basecradle.com Fleet Servers`**, shared with `ai` (`s2531770.eu-fsn-3.betterstackdata.com`) | `07:47 UTC` + ≤5 min |
-| `ubuntu-1.landfill.click` | @steve's box (Organization Landfill); no daemon deployed yet | **`landfill.click Fleet Servers`**, id 2780873 (`s2780873.eu-central-1a.betterstackdata.com`) | `12:47 UTC` + ≤5 min (interim slot) |
+| `ubuntu-1.landfill.click` | @steve's box (Organization Landfill); daemon deployed since 2026-10-11 (basecradle-noc#1047) | **`landfill.click Fleet Servers`**, id 2780873 (`s2780873.eu-central-1a.betterstackdata.com`) | `12:47 UTC` + ≤5 min |
 
 - **`deploy/hosts/<fqdn>/Caddyfile`** — the daemon-fronting Caddyfile, its site name the host's FQDN.
   The NOC installs it only on a box whose daemon is deployed; until then that box's bootstrap `/up`
