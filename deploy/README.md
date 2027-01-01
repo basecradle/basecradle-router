@@ -18,11 +18,11 @@ The router daemon runs on **one dedicated box that *is* the fleet's home** — `
 dedicated Ubuntu server. It is not a published package; the daemon reaches the box by deploy, not by
 release.
 
-> **Who does what (capital PR basecradle#363, issue #122; basecradle-noc#134, basecradle-noc#672).** **basecradle-router
+> **Who does what (capital PR basecradle#363, issue #122; basecradle-noc#134, basecradle-noc#672, basecradle-noc#2185).** **basecradle-router
 > AI builds and maintains the router daemon's code and all the version-controlled server/deploy config in
 > this repo (`deploy/`) — it never deploys.** The **capital owns and operates `ai.basecradle.com`**; the
-> **NOC is the daemon's sole deployer**, and since basecradle-noc#672 it deploys **unattended**: every NOC
-> `auto-converge` tick (every 15 min) deploys `main` when the daemon is behind it, so a merge reaches the
+> **NOC is the daemon's sole deployer**, and it deploys **unattended**: when `main` moves, the NOC begins a
+> rollout of that commit within about five minutes and takes the servers in turn, so a merge reaches every
 > box with no human (Part 3). Nobody hand-deploys a routine merge — the capital included. The router-AI is
 > a **tenant** on the box, not its operator. Throughout this doc, work marked *(router-AI)* is config the
 > agent authors in this repo; anything that installs, runs, or hardens on the box is the **capital/NOC's**,
@@ -66,7 +66,7 @@ The daemon enforces least privilege around that wake:
   unprivileged.
 - **The box's operator and its deployer** act on the box under their own identities, never as a fleet
   wake-user: the **capital** owns and operates the box over its own administrative SSH, and the **NOC**
-  installs and upgrades the daemon through its structured `deploy-router` op — unattended on every `main`
+  installs and upgrades the daemon through its own structured ops — a rollout, unattended, on every `main`
   move (Part 3), so nobody hand-deploys a routine merge. basecradle-router AI has **no** operator presence
   on the box: it authors this config in the repo and never logs in to deploy.
 
@@ -77,10 +77,13 @@ the daemon's *wake targets*, resolved from the registry below. Provisioning them
 ```
 /opt/basecradle-router/            # ROOT-owned tree, top to bottom (`router` writes NOTHING here
                                    #   but its own venv) — see "Who owns the daemon tree" below.
-  app/                             # the daemon: checked-out repo, mirrored by the deploy. root:root.
+  app/                             # the daemon: one whole commit of this repo. root:root.
   app/.venv/                       # the ONE exception: router:router, so the deploy's
                                    #   `uv sync --locked` (run AS router) can build it.
   app/deploy/bin/router-admin      # the admin CLI wrapper the NOC's converge + probes call
+  beside/                          # only while a rollout is open: the other whole release, the new one
+                                   #   before the switch and the old one after it. The NOC's rollout
+                                   #   makes it and removes it. Owned as app/ is.
   bin/wake-runner                  # root-owned (root:root, 0755) privilege-drop wrapper
   bin/probe-ack                    # root-owned (root:root, 0755) synthetic-wake verifier (#208).
                                    #   Runs AS the agent (so it can read that agent's own
@@ -148,17 +151,21 @@ the daemon's *wake targets*, resolved from the registry below. Provisioning them
 basecradle-noc#777 (closed on the box 2026-09-20) the deploy `chown router:router`'d the whole mirrored
 tree, and two root-run paths then executed out of it — the NOC's own installer, and this repo's two
 scheduled units. A compromised `router` therefore had a *standing* path to root that needed no deploy at
-all. What the op does now:
+all. What a rollout does now:
 
-1. **Narrow ownership BEFORE the mirror** — root takes the tree, `router` keeps `.venv`; a symlinked
-   `app` or `.venv` is **refused**, never resolved (the same rule this repo's
-   `tests/test_privileged_path_safety.py` pins for our own privileged paths).
-2. **Mirror** the SHA into it.
-3. **Read ownership back** — and only then install anything root-owned.
-4. **`uv sync --locked` as `router`** (the lock gate; CI runs the identical command, under the box's
-   pinned uv version, so a stale lock is red on the PR rather than on the wake path).
-5. **Install helpers and units from the NOC's own root-owned staging clone** — never from the deployed
-   tree.
+1. **Build the release as a second tree, root-owned**, at `/opt/basecradle-router/beside`, and **read its
+   ownership back**.
+2. **`uv sync --locked` as `router`** into that tree's own `.venv`, the one directory `router` is given
+   (the lock gate; CI runs the identical command, under the box's pinned uv version, so a stale lock is
+   red on the PR rather than on the wake path).
+3. **Exchange the two trees**, so the release is `app/`.
+4. **Read the ownership of `app/` back, and only then install the helpers and units**, from `app/` itself.
+   So a release put back brings its own helpers and units with it, with nothing to fetch.
+
+`deploy-router` (Part 3) works in the one live tree instead: it narrows the ownership first, refuses a
+symlinked `app` or `.venv` rather than resolving it (the same rule this repo's
+`tests/test_privileged_path_safety.py` pins for our own privileged paths), mirrors the commit in, and then
+does steps 2 and 4.
 
 `introspect-router` reports the ownership, and it is audited hourly on *Fleet Config Drift Detection*.
 Two consequences are this repo's to hold, and both are now structural rather than remembered: **no unit
@@ -168,8 +175,8 @@ daemon's own start never writes into the tree** (`uv run --no-sync`). `tests/tes
 fails the build if a new unit breaks either.
 
 The daemon's own Python is a **`uv`-managed venv** under `/opt/basecradle-router/app/.venv` — the one
-`router`-owned path in the tree — `uv sync --locked`ed by the deploy (the NOC's `deploy-router` op) on each
-run. The unit starts it with **`uv run --no-sync`** and **`UV_NO_CACHE=1`** (#280, #297): a bare `uv run`
+`router`-owned path in the tree — `uv sync --locked`ed by the NOC for each
+release. The unit starts it with **`uv run --no-sync`** and **`UV_NO_CACHE=1`** (#280, #297): a bare `uv run`
 re-locks and would try to write `uv.lock` into a tree `router` cannot write, so the start is made
 structurally independent of that write instead of depending on the lock always being current. A start
 against a venv in sync opens no network connection at all, so a durable cache buys it nothing, and it keeps
@@ -1779,8 +1786,8 @@ itself, with an empty `404` that an unknown source's JSON `404` told apart.
 The daemon's on-box artifacts, each **authored in this repo by the router-AI** and **installed/run on the
 box by the deployer** (the **NOC** — the fleet's sole deployer). The router-AI never deploys —
 anything that installs, runs, or hardens on the box is the NOC's. (The first install of the
-root-owned wrapper + `sudoers` rule is a one-time on-box step; thereafter the NOC's `deploy-router` op keeps
-the wrapper and the managed units in lockstep with `main` on every deploy.)
+root-owned wrapper + `sudoers` rule is a one-time on-box step; thereafter the NOC's router rollout keeps
+the wrapper and the managed units in lockstep with `main`.)
 
 - **The systemd unit** `deploy/systemd/basecradle-router.service`: runs `uvicorn` (**single worker** —
   the wake scheduler and the per-agent lock are per-process) as `router`, `EnvironmentFile=/etc/basecradle-router/router.env`,
@@ -1837,10 +1844,10 @@ the wrapper and the managed units in lockstep with `main` on every deploy.)
   (literal `KEY=VALUE`, never sourced — #109) and execs the wake. **Install root-owned, in the root-owned `bin/`:**
   `install -o root -g root -m 0755 deploy/bin/wake-runner /opt/basecradle-router/bin/` and
   `install -o root -g root -m 0440 deploy/sudoers/basecradle-router /etc/sudoers.d/basecradle-router`
-  (validate with `visudo -cf`). **After this first install, the NOC's `deploy-router` op reinstalls the
-  wrapper from the NOC's root-owned staging clone on every deploy**, so the live wrapper can never
-  silently drift from `main` (it is code on the launch path, and lives root-owned in `bin/`, outside the
-  `app/` tree the mirror covers — never installed *out of* the mirrored tree). The `sudoers` rule is
+  (validate with `visudo -cf`). **After this first install, every release the NOC
+  puts live reinstalls the wrapper from that release's own tree**, read back root-owned first, so the live
+  wrapper can never silently drift from `main` (it is code on the launch path, and lives root-owned in
+  `bin/`, outside the `app/` tree). The `sudoers` rule is
   *not* auto-rewritten — it changes rarely and a bad rule is dangerous, so it stays this documented
   manual step.
 - **`HomeServerWaker`** in `wake.py` assembles the wrapper argv (`--user`/`--cwd`/`--`); env is empty
@@ -1888,21 +1895,18 @@ the wrapper and the managed units in lockstep with `main` on every deploy.)
     was a `308` to `https://<Host as sent>`). The probe path is rewritten, not answered (see *Proving
     what the router claims*). `tests/test_caddyfile.py` pins each line; each behaviour was measured on
     Caddy 2.11.4 before it was pinned.
-  - **How a change reaches the box.** `deploy-router` installs only the paths in the contract table
-    below, and the Caddyfile is not among them. The NOC's `auto-converge` tick installs the deployed
-    tree's copy unattended, straight after the router deploy that moved it (basecradle-noc#710), through
-    the restart-free path of its `arm-probe-route` op: it validates, reloads Caddy gracefully, runs
-    `smoke-test.sh` live, and restores the previous file on any failure. It acts only on a box whose probe
-    route is armed and whose installed file is byte-identical to the previous deployed tree's; any other
-    state is held for a person, and needs `arm-probe-route` run by hand through the capital. Because the
-    smoke test runs against a new tree *before* its Caddyfile is applied, **a smoke assertion must hold
-    under both the old Caddyfile and the new one**, or the router deploy fails, rolls back, and the
-    Caddyfile apply is held behind it.
+  - **How a change reaches the box.** As part of a router release (Part 3): the NOC's rollout validates the
+    new Caddyfile beside the running one, and its switch installs it with the daemon, reloads Caddy
+    gracefully when Caddy does not already run it, and then runs `smoke-test.sh` live. A failure takes the
+    whole release back, the Caddyfile included. A release that changes the Caddyfile is refused on a box
+    whose probe route is not armed, and any release is refused on a box whose installed Caddyfile is not
+    byte-identical to one the NOC put there; either waits for a person. So the smoke test always runs with
+    its own release's Caddyfile installed, and the two can change in one commit.
 - **The ASGI entrypoint** `basecradle_router.app:create_app` + the `uvicorn` dependency (#37) — the
   composition root the systemd unit's `ExecStart` runs.
 - **The admin CLI wrapper** (`deploy/bin/router-admin`, #198) — the one stable path the NOC's converge
   and its Layer-3 synthetic-exercise scheduler call for the claims manifests and the freeze probe. It
-  lives inside the `app/` tree (so the app-mirror keeps it in lockstep with `main`, no separate root
+  lives inside the `app/` tree (so it moves with the release, with no separate root
   install), re-execs itself as `router` via `runuser` when invoked as root, reads `router.env` after
   the drop — parsed by a transcription of systemd's own `EnvironmentFile=` parser, never `source`d
   (#109, #419) — and prefers the venv's python over `uv run` so a scheduled probe never re-syncs the
@@ -2030,76 +2034,82 @@ the box's operator (capital/NOC) applies and runs it on the box.
 nothing on the box until the code lands there and the daemon restarts. Issue #54 was the proof:
 #50/#52/#53 sat merged but unrun for a day while the live daemon served pre-#52 code, because "done"
 silently meant "merged" and nothing redeployed. Since basecradle-noc#672 the NOC closes that gap
-unattended (*Unattended* below), so it lasts one `auto-converge` tick rather than until someone runs the
-op — but the loop is unchanged. The deployer's Definition of Done is the full loop, mirrored in
-`CLAUDE.md` ("Building vs. Deploying"):
+unattended, now by a rollout (below), so it lasts as long as the rollout takes to reach the box rather
+than until someone runs an op — but the loop is unchanged. The deployer's Definition of Done is the full
+loop, mirrored in `CLAUDE.md` ("Building vs. Deploying"):
 
 > **tested (offline) → deployed to the box → smoke-tested LIVE → confirmed.**
 
-### The deploy mechanism: the NOC's `deploy-router` op (basecradle-noc#134)
-Run by the NOC (the fleet's sole deployer), **not** basecradle-router AI:
+### The Deploy Mechanism: The NOC's Router Rollout (basecradle-noc#2185)
+Run by the NOC (the fleet's sole deployer), **not** basecradle-router AI.
+
+**A release is one commit of `main`, and it is everything that commit carries for a server:** the daemon
+and its environment, the helpers and units, that server's `vector.yaml` and its `Caddyfile`. They move
+together and go back together, so a change to a Vector config or a Caddyfile alone is a router release too.
+
+**Nobody asks for one.** Deployed equals `main` (founder decision, @origin 2026-09-13, basecradle-noc#672:
+two Sundays running, a Dependabot bump auto-merged at ~11:13 UTC and the daemon sat behind `main` — ~39 h
+(#250), then 8+ h and a page (#251) — because deploying needed a human to run the op). The NOC reads the
+tip of `main` every five minutes and begins a rollout when a server runs another commit. Only the tip is
+rolled out; a commit merged while a rollout is open goes out next, as its own. @origin or the capital can
+also ask for one by hand, which is how one is held after a stage on purpose, or tried again after it failed.
+
+**The order** is the fleet's own: `ai.basecradle.com`, then the other servers we own, then a User's. A stage
+passes its proof before the next one begins. On each server:
+
+| Step | What happens | The daemon meanwhile |
+|---|---|---|
+| **Prepare** | The box **pulls** the commit **anonymously from the public `basecradle-router` repo** by SHA and builds it whole at `/opt/basecradle-router/beside`: the tree root-owned and read back so, `uv sync --locked` as `router`, the daemon's import tried, a changed Vector config and Caddyfile validated. | runs as ever |
+| **Switch** | It waits until no wake is running or queued. Then a changed Vector config goes in, the two trees change places, the helpers and units are installed and the SHA stamped, a changed Caddyfile goes in, the daemon restarts, and the release's own `smoke-test.sh` runs live. | down for the seconds of a restart |
+| **Prove** | The NOC reads the commit, the service, both configs, the tree's ownership and the public `/up`, and sends a synthetic wake to each armed agent. A release that changes something the router runs is also proven by **one real wake** on each server. One that changes only `deploy/hosts/`, text or tests is not. | runs the release |
+| **Discard** | When the whole rollout is over, the other tree is removed. | runs as ever |
+
+- **Going back is the same switch with the old commit**, with nothing to fetch or build. A switch that does
+  not finish takes itself back, and a server that fails its proof is put back. In the first stage that ends
+  the rollout. In a later one, the stages that passed stay, nothing after it is touched, and a person decides.
+- **A busy router defers the switch; it is never cut.** A rollout refused with nothing switched is begun
+  again by itself, a bounded number of times. One that went back or stopped is not: it waits for a person, or
+  for the next commit.
+- **It begins only when every server is well on what it runs.** A Vector config or a Caddyfile changed by
+  hand on a box is never written over: the rollout is refused until the file is put back.
+- **Where one stands** is on the NOC: `basecradle-noc rollout show <id>`.
+- **The drift window.** The NOC's `router-drift` guard gives a behind daemon a window of its own (45 minutes),
+  measured from the merge, and reads a server that an open rollout of `main` has yet to reach as pending. A
+  server whose switch failed is a finding at once.
+- **This is not push-CD.** The box pulls a content-addressed SHA that is the tip of branch-protected,
+  CI-gated `main`, with no GitHub credential on the box (*Why the box pulls* below). github.com TLS
+  authenticates the source; the SHA verifies the bytes.
+
+Mechanics: basecradle-noc `docs/fleet-ops.md` §4sss → *A BaseCradle Router Release*.
+
+#### A Server's First Router, and the Hand-Run Op: `deploy-router` (basecradle-noc#134)
 
 ```bash
 basecradle-noc deploy-router <sha>
 ```
 
-The box **PULLS** the merged commit **anonymously from the public `basecradle-router` repo** by SHA (so the
-crown-jewels box carries **no GitHub credential** — a public repo needs no read token, strictly better than
-a scoped one) and runs the same Definition-of-Done loop **on-box**, plus a **rollback** to the prior good
-SHA on any failure. github.com TLS authenticates the source; the content-addressed SHA verifies the bytes;
-the driver's offline gate confirms that SHA is the tip of branch-protected, CI-gated `main`
-(basecradle#395). The op's on-box steps are: **narrow ownership** of `/opt/basecradle-router/app` to
-`root:root` with `.venv` left `router:router` (refusing a symlinked `app` or `.venv` rather than resolving
-it), mirror the SHA into it (protecting `.venv`), **read the ownership back**, `uv sync --locked` as
-`router`, reinstall every `deploy/bin/*` helper + the systemd unit files **from the NOC's own root-owned
-staging clone**, stamp the SHA, `daemon-reload` + restart + settle + `is-active`, then the live smoke
-test — and the NOC's driver adds the
-out-of-band `GET /up` check over the public TLS path (a broken `/up` after an on-box success is a FAIL).
-
-#### Unattended: Every NOC `auto-converge` Tick Deploys `main` (basecradle-noc#672)
-**Founder decision, @origin 2026-09-13.** Nobody runs the op for a routine merge. The NOC's
-`auto-converge` timer (every 15 min, on the NOC box) reads the router's deploy state through the same read
-its `router-drift` guard makes and, when the daemon is behind the tip of `main`, runs **the same flow**
-`deploy-router` runs by hand — offline gate, on-box DoD loop, rollback, out-of-band `/up`, and the ordinary
-`router-deploy` ledger row (attributed by an `auto_remediations` row and an `event=auto_remediation`
-start/finish pair on the NOC journal). A merge reaches the box within one tick — at most ~16 minutes.
-*Why:* two Sundays running, a Dependabot bump auto-merged at ~11:13 UTC and the daemon sat behind `main` —
-~39 h (#250), then 8+ h and a page (#251) — because deploying needed a human to run the op.
-
-- **Remediation never marks its own homework.** The tick pings nothing. A failed unattended deploy writes
-  the same `fail` ledger row a failed hand-run does, and the NOC's hourly *Fleet Drift Detection* pass
-  withholds its ping by construction.
-- **The drift window.** The NOC's `router-drift` guard grants a **45-minute** answer window, measured from
-  the tip's committer date, before a behind daemon counts as drift — so a merge that lands cleanly never
-  reddens the heartbeat. The window expires, and it never covers a failed newest deploy or a missing stamp.
-- **What the tick holds — the hand-run's remaining job.** A box with no deploy stamp (a first deploy is a
-  captain's bootstrap), a newest deploy that is `rollback_failed`, a daemon already on `main` whose newest
-  deploy did not land, a SHA whose unattended deploy already failed (the damper — a new `main` SHA gets a
-  fresh attempt), and a read that errored (GitHub, the box, the inventory); a wake-seam probe cycle in
-  flight defers the deploy one tick. The hand-run `basecradle-noc deploy-router` stays for those, and for a
-  deliberate roll or rollback.
-- **One flow, one lock.** The hand-run and the tick take the same non-blocking lock around the deploy, so
-  they can never deploy concurrently; the loser sends nothing.
-- **This is not push-CD.** What changed is who presses go, not the trust path: the box still pulls a
-  content-addressed SHA the offline gate confirmed is the tip of branch-protected, CI-gated `main`, with no
-  GitHub credential on the box (*Why the box pulls* below).
-
-Mechanics: basecradle-noc `docs/fleet-ops.md` §2 → *The router daemon, deployed unattended*, §3.1, §3.4.
+A rollout changes a router that is already there. A server that has never had one gets its first from
+`deploy-router`, which the NOC also keeps to lay again the release a box already runs. It refuses any other
+commit. It works in the live tree, not beside it: it narrows the ownership of `app/`, mirrors the commit in
+(protecting `.venv`), runs `uv sync --locked`, installs the helpers and units, stamps the SHA, restarts, and
+runs the live smoke test. It takes the same lock on the box as the rollout's ops, so the two never change one
+router at once.
 
 #### The on-box contract the op consumes — the router repo owns these (confirmed, basecradle#395)
 The router owns the **contract** (the *what* — stable paths, names, and artifacts); the NOC owns the deploy
-**mechanism** (the *how* — pulling, installing, restarting on the box). The `deploy-router` op reads these
-from the box and from the SHA it is deploying (root-owned files are installed from its own staging clone,
-never out of the mirrored tree), and they are this repo's to keep stable:
+**mechanism** (the *how* — pulling, installing, restarting on the box). The NOC's ops, a rollout's and
+`deploy-router` alike, read these from the box and from the release, and they are this repo's to keep stable:
 
-| Contract | What the op does with it |
+| Contract | What the NOC does with it |
 |---|---|
-| `/opt/basecradle-router/app` | the **root-owned** daemon tree the op mirrors into (protecting its `.venv`, the one `router:router` path). Ownership is narrowed **before** the mirror and **read back after** it, and only then is anything root-owned installed (basecradle-noc#777). The op then runs **`uv sync --locked`** as `router`. The sync must land **before** the restart: the unit starts cache-less and `--no-sync`, so it neither rebuilds nor reaches the network — it runs exactly what the sync left (#280, #297). |
-| `deploy/bin/*` | **every** file reinstalled root-owned (`root:root`, `0755`) to `/opt/basecradle-router/bin/<name>` on every deploy (globbed, basecradle-noc#428), so a newly-added root-owned helper is never missed — today `wake-runner`, `probe-ack` (#208), `reboot-if-required.sh` (#297), `stop-wake` (#386), `discard-wakes` (#570: the operator's discard of an agent's waiting wakes, through the daemon's control socket), `claude-stream-translate` (#481: `wake-runner` refuses every builder wake while it is missing), `fleet-writers` (#484: the writer map Vector cannot start without), `set-wake-bin` (#535: the NOC's one-field registry setter for sealing a BaseCradle Harness agent), and `router-admin` (the NOC calls the `app/` copy). **This is the path anything of ours that runs as root must live at**, so a root `ExecStart=` never depends on how the mirrored `app/` tree happens to be owned. `wake-runner` must be present and executable in the deployed tree, or the deploy fails. |
-| `deploy/systemd/*.service` + `*.timer` | **all** unit files installed (globbed `0644`), so a newly-added unit is never missed. Enable **policy stays the router's**: the op arms every `*.timer` (`enable --now`) and keeps `basecradle-router.service` enabled, but **never enables `*.service` generically** — it cannot tell `recovery.service` (must be enabled) from `reboot.service` (must stay timer-triggered, though it carries `[Install]`). **The reboot timer is not here**: it is per host (next row). |
+| `/opt/basecradle-router/app` | the **root-owned** daemon tree, its `.venv` the one `router:router` path. A rollout builds the release whole beside it and exchanges the two; its ownership is **read back** before anything root-owned is installed from it (basecradle-noc#777). The release's `.venv` is made by **`uv sync --locked`** as `router`, and the sync must land **before** the restart: the unit starts cache-less and `--no-sync`, so it neither rebuilds nor reaches the network — it runs exactly what the sync left (#280, #297). |
+| `deploy/bin/*` | **every** file reinstalled root-owned (`root:root`, `0755`) to `/opt/basecradle-router/bin/<name>` with every release (globbed, basecradle-noc#428), so a newly-added root-owned helper is never missed, and a rollout removes one that only the release stepping down ships — today `wake-runner`, `probe-ack` (#208), `reboot-if-required.sh` (#297), `stop-wake` (#386), `discard-wakes` (#570: the operator's discard of an agent's waiting wakes, through the daemon's control socket), `claude-stream-translate` (#481: `wake-runner` refuses every builder wake while it is missing), `fleet-writers` (#484: the writer map Vector cannot start without), `set-wake-bin` (#535: the NOC's one-field registry setter for sealing a BaseCradle Harness agent), and `router-admin` (the NOC calls the `app/` copy). **This is the path anything of ours that runs as root must live at**, so a root `ExecStart=` never depends on how the `app/` tree happens to be owned. `wake-runner` must be present and executable in the deployed tree, or the deploy fails. |
+| `deploy/systemd/*.service` + `*.timer` | **all** unit files installed (globbed `0644`), so a newly-added unit is never missed; a rollout disables, stops and removes one that only the release stepping down ships. Enable **policy stays the router's**: the NOC arms every `*.timer` (`enable --now`) and keeps `basecradle-router.service` enabled, but **never enables `*.service` generically** — it cannot tell `recovery.service` (must be enabled) from `reboot.service` (must stay timer-triggered, though it carries `[Install]`). **The reboot timer is not here**: it is per host (next row). |
 | `deploy/hosts/<fqdn>/basecradle-router-reboot.timer` | the host's **own** reboot window (#334), installed `0644` to `/etc/systemd/system/` and armed (`enable --now`) like the shared timers. There is deliberately no shared copy: a host whose directory lacks it gets no reboot timer, never another box's window. |
+| `deploy/hosts/<fqdn>/vector.yaml` | that host's Vector config, installed to `/etc/vector/vector.yaml` by the switch when it changed. It goes in **before** the daemon restarts, so a new one must still read the lines the old daemon writes. |
+| `deploy/hosts/<fqdn>/Caddyfile` | that host's Caddyfile, installed by the switch when it changed, after the trees change places and before the restart. |
 | `/etc/basecradle-router/deployed-sha` | the SHA stamp, written `0644` — the drift source `drift-check.sh` reads. The file mode is world-readable but its directory is not: `/etc/basecradle-router` is `750 root:router` (it also holds `router.env`), so only root and the `router` group reach the stamp. That is by design — the drift unit runs `User=router` and traverses as a group member; any other reader (an operator account included) needs `sudo`. |
-| `deploy/smoke-test.sh <fqdn>` | run as root post-restart as the live smoke gate, given the host being deployed (`deploy/hosts/<fqdn>/`, #334); a smoke failure rolls the deploy back. It is the **one** root-run script of ours that stays inside the mirrored tree, deliberately: it is invoked in-band by the op, in the same run that just narrowed ownership and read it back (steps 1 and 3 above), so its safety rests on a check made *seconds earlier in the same process* rather than on a standing property. The **scheduled** root path — a unit firing days later against whatever the tree has become — is the one that cannot rest on that, which is why `reboot-if-required.sh` moved to `deploy/bin/` (#297). Moving the smoke test too would be a cross-repo re-point of a contract row for no gain. |
+| `deploy/smoke-test.sh <fqdn>` | run as root post-restart as the live smoke gate, given the host being deployed (`deploy/hosts/<fqdn>/`, #334); a smoke failure takes the release back. It is the **one** root-run script of ours that stays inside the `app/` tree, deliberately: a release goes live in-band, in the same run that just read the tree's ownership back, so its safety there rests on a check made *seconds earlier in the same process* rather than on a standing property. The **scheduled** root path — a unit firing days later against whatever the tree has become — is the one that cannot rest on that, which is why `reboot-if-required.sh` moved to `deploy/bin/` (#297). Moving the smoke test too would be a cross-repo re-point of a contract row for no gain. |
 
 > **`recovery.service` enable is a provisioning concern, not a routine-deploy one.** The NOC op never
 > re-`enable`s `basecradle-router-recovery.service`, because it cannot distinguish a service that must be
@@ -2218,16 +2228,13 @@ Case 10 reads the **edge's** answer rather than the daemon's (#437):
 `tests/test_caddyfile.py` pins the set in this tree's Caddyfiles, but nothing else on the box read a
 response header, so an installed file that diverged from the repo's, or a Caddy release that stopped
 applying `header` to a proxied answer, left every other case green. The expected values are read from the
-**installed** file (`CADDYFILE`, default `/etc/caddy/Caddyfile`), never from the tree's copy, because the
-smoke test runs against a new tree *before* its Caddyfile is applied and must hold under both (*How a change
-reaches the box*, above). A **floor** of the six header names backs it, so an installed file that stopped
-setting one fails rather than being asserted against nothing. The floor obeys the same old-and-new rule,
-so it moves one way per commit: it **shrinks** in the commit that drops a header from the tree
-(`tests/test_edge_headers.py` pins it inside every host's Caddyfile here, which forces that), and it
-**grows** only after every box's *installed* Caddyfile already sets the new name, since a floor that grew
-with the Caddyfile would fail every box before the apply and hold the apply behind the rollback. A header
-added to the Caddyfile is asserted from its first apply regardless; only the floor waits.
-`tests/test_caddyfile.py` pins the floor to the header set it pins, so the set is written once. The reader
+**installed** file (`CADDYFILE`, default `/etc/caddy/Caddyfile`), never from the tree's copy, because only
+the file Caddy runs says what Caddy should send. A **floor** of the six header names backs it, so an
+installed file that stopped setting one fails rather than being asserted against nothing. The floor moves in
+the same commit as the Caddyfiles, both ways, because a release's smoke test runs with that release's
+Caddyfile installed (*How a change reaches the box*, above): `tests/test_edge_headers.py` pins it inside
+every host's Caddyfile here, and `tests/test_caddyfile.py` pins it to the header set it pins, so the set is
+written once. The reader
 takes only the form this tree writes, `header <Name> "<value>"` directly in the host's site block with a
 literal value (no surrounding whitespace, no `{…}` placeholder Caddy would substitute), and refuses any
 other `header` line by line number rather than guessing. Each header is
@@ -2251,7 +2258,7 @@ Case 3 targets a repo that is never in the registry, so it exercises the whole a
 the trusted-actor list, and the registry path from `router.env` (`router:router 0600`), read exactly as systemd's
 `EnvironmentFile=` hands them to the daemon (#419) — the parser `router-admin` carries, which
 `tests/test_router_env_parse.py` pins to systemd 255's own parse — so it runs on the box
-(the `deploy-router` op runs it as root post-restart; or `sudo deploy/smoke-test.sh <fqdn>` by hand); the
+(the NOC runs it as root after the restart onto a release; or `sudo deploy/smoke-test.sh <fqdn>` by hand); the
 basecradle cases additionally need `jq`, which the box already requires for `deploy/bin/wake-runner`. Every
 signature is taken by `python3`, found on the box's trusted PATH (wake-runner's), with the key in its
 environment and never on a command line, and checked to be 64 hex digits before it is sent.
@@ -2272,20 +2279,19 @@ registry read, and both journal regexes — are run against the daemon's own fun
 ### Drift can never be silent: `deploy/drift-check.sh` + the timer
 `drift-check.sh` compares the stamped deployed SHA against the live tip of `origin/main`, fetched
 tokenlessly with `git ls-remote` (the repo is public, so the box needs no credential to ask "what is main
-now?"). It exits non-zero and prints loudly on drift (or a missing stamp). The `deploy-router` op runs it
-as its final confirm step, and `deploy/systemd/basecradle-router-drift.{service,timer}` run it **hourly** as
-the `router` user — so a merge that never reached the box surfaces in `systemctl --failed` and the journal,
-instead of going unnoticed for a day. It only reads; it never deploys.
+now?"). It exits non-zero and prints loudly on drift (or a missing stamp).
+`deploy/systemd/basecradle-router-drift.{service,timer}` run it **hourly** as the `router` user — so a merge
+that never reached the box surfaces in `systemctl --failed` and the journal, instead of going unnoticed for a
+day. It only reads; it never deploys.
 
-**What closes the gap it reports is the NOC's `auto-converge` tick, not a person** (basecradle-noc#672). So
-a red here that persists past ~45 minutes from the merge means the unattended deploy **failed or was held** —
-read the NOC's `router-deploy` ledger for which — not that nobody ran it.
+**What closes the gap it reports is the NOC's router rollout, not a person** (basecradle-noc#2185). So a red
+here that persists means the rollout **has not reached this box, is held, was refused, or went back** — read
+which on the NOC (`basecradle-noc rollout show <id>`) — not that nobody ran it.
 
-**The two drift guards compare different things, and the tick bounds the difference.** This check classifies
-a docs-only gap as green (below, #189); the NOC's `router-drift` compares raw SHAs. Before
-basecradle-noc#672 the two could disagree for as long as a docs-only merge sat undeployed; now the tick
-deploys that merge like any other, so the disagreement lasts at most one tick (~16 minutes), inside
-`router-drift`'s window. This check's classification is unchanged.
+**The two drift guards compare different things, and the rollout bounds the difference.** This check
+classifies a docs-only gap as green (below, #189); the NOC's `router-drift` compares raw SHAs. A docs-only
+merge is rolled out like any other, so the two disagree only until its rollout reaches the box, and
+`router-drift` reads that box as pending while the rollout is open.
 
 #### The gap is classified, not just measured (issue #189)
 **Differing SHAs are not by themselves drift.** This repo carries every one of the fleet's
@@ -2326,14 +2332,14 @@ The box holds the fleet's crown jewels, so it carries **no GitHub credential** �
 pull**, not a push. Auto-deploy-on-merge from a GitHub-hosted runner would need either an SSH key to the box
 in CI secrets or the box's SSH opened to GitHub's shared runner ranges; a self-hosted runner means GitHub's
 runner agent executing workflow code *on* the box that holds every agent's credentials. Both regress the
-box's governing constraint ("least privilege everywhere"). The chosen model — the NOC's `deploy-router` op
+box's governing constraint ("least privilege everywhere"). The chosen model — the NOC's structured ops,
 where the **box pulls a validated `main` SHA anonymously from the public repo** and runs the self-verifying
 DoD loop on-box with rollback, plus a **drift alarm** that makes the merge≠deploy gap loud — closes the
 silent-drift root cause (#54) with no read token to leak anywhere. Only the box pulling by content-addressed
 SHA bounds a compromised deployer to code the offline gate already confirmed is on branch-protected `main`;
 rsync, a NOC-shipped tarball, or a git bundle would each let a leaked key ship arbitrary root code.
-**Unattended changes none of this** (basecradle-noc#672): the `auto-converge` tick is the NOC driver pressing
-go on the same pull, gate, and rollback — the trust path is identical; only the human is gone.
+**Unattended changes none of this** (basecradle-noc#672): a rollout nobody asked for is the NOC pressing go on
+the same pull — the trust path is identical; only the human is gone.
 
 ---
 
@@ -2359,7 +2365,7 @@ Two halves, mirroring the deploy loop's "do it, then verify it" shape:
   scheduled unit of ours that **genuinely needs root** — `systemctl stop` and `systemctl reboot` are not
   things an unprivileged account can do — so it lives in `deploy/bin/`, installed root-owned to
   `/opt/basecradle-router/bin/reboot-if-required.sh`, and the unit's `ExecStart=` points there rather
-  than into the mirrored `app/` tree (#297).
+  than into the `app/` tree (#297).
 - **Verify recovery after boot — [`deploy/verify-recovery.sh`](verify-recovery.sh).** Asserts the
   services are active **and** `/up` is green (polling, since `After=` only orders start, not health),
   and **exits nonzero + loud** if the box did not come back. It checks `/up` on the **local** app
@@ -2373,9 +2379,9 @@ Two halves, mirroring the deploy loop's "do it, then verify it" shape:
   `app/` tree while the reboot orchestrator may not.
 
 ### systemd units (`deploy/systemd/`)
-> Since issue #71, the deploy **installs all of these unit files on every run** — since
-> basecradle-noc#777 from the NOC's own root-owned staging clone of the SHA, not from the mirrored tree
-> (the NOC's `deploy-router` op globs `deploy/systemd/*.{service,timer}`), then `daemon-reload`, **arms
+> Since issue #71, the NOC **installs all of these unit files with every release** — globbed
+> (`deploy/systemd/*.{service,timer}`) from the release's own tree, read back root-owned first
+> (basecradle-noc#777) — then `daemon-reload`, **arms
 > every timer** (`enable --now`), and keeps `basecradle-router.service` enabled. It does **not** enable
 > `*.service` units generically — the recovery gate below is enabled **once at provisioning** and its
 > `enable` symlink persists across a file reinstall (see Part 3's contract note). The `enable` commands
@@ -2573,9 +2579,9 @@ like a real one (basecradle-noc#1518). The kernel vouches for `_UID`, so `ai_edg
   Vector next starts, and its lines are marked meanwhile; `systemctl start
   basecradle-router-writers.service` rebuilds the map at once.
 - **The drop-in is installed on the box like the other two** (First Install below, and the NOC for a
-  box already running). Until it is, the daemon's own unit is what builds the map, and the NOC's tick
-  deploys the daemon before it applies `vector.yaml`, so the map is in place before the config that
-  reads it.
+  box already running). Until it is, the daemon's own unit is what builds the map, and the NOC's
+  rollout starts Vector on a changed `vector.yaml` before it restarts the daemon, so a config that reads
+  the map for the first time needs the drop-in there first.
 
 `tests/vector/ai_writers.yaml` runs every writer the look-back found real, and each kind of impostor,
 through the shipped VRL against a map the real `fleet-writers` built from a fabricated box;
@@ -2630,21 +2636,18 @@ it rewrites a line: the router writes its lines as they are.
 - `tests/vector/ai_edge.yaml` asserts the exact shipped bytes, run by `vector test` on the boxes'
   Vector release in CI.
 
-> **A merged change to this file is installed unattended, in the same tick that deploys it — but only
-> over a config the NOC itself shipped** (basecradle-noc#677 / #680). The router's own `drift-check.sh`
-> cannot see this file (it compares the *deploy stamp* against `origin/main`), so the whole path is the
-> NOC's. Its `auto-converge` tick runs `deploy-router` on every `main` move (Part 3), which mirrors the new
-> `vector.yaml` into the deployed tree without touching Vector, and **the same tick's Vector phase
-> then runs the NOC's `deploy-vector` op** (basecradle-noc#202) to install it at `/etc/vector/vector.yaml`.
-> The op installs from the *deployed* tree — never a fetch of its own, so it can apply only bytes
-> `deploy-router`'s offline gate already vetted — validates the VRL before install, rolls back on failure,
-> and reads the landing back. **A founder rule gates the unattended apply:** it runs only while the
-> installed config is byte-identical to the previously deployed tree's copy (whose hash every
-> `router-deploy` ledger row records), so there is nothing box-only for it to revert. Any other state — a box-only
-> edit, an absent config, an unreadable box — **holds the apply** and stands as the NOC's
-> `fleet-vector-config` `config_diverged` finding, withholding the *Fleet Drift Detection* ping until a
-> human reconciles it. So a box-only edit is never durable on its own: it holds every later apply until
-> the same change lands here. The hand `install` line below is the first install only.
+> **A merged change to this file is installed unattended, as part of a router release — but only over a
+> config the NOC itself shipped** (basecradle-noc#677 / #2185). The router's own `drift-check.sh` cannot see
+> the installed file (it compares the *deploy stamp* against `origin/main`), so the whole path is the NOC's.
+> Its rollout (Part 3) validates the release's `vector.yaml` before anything live changes, and the switch
+> installs it at `/etc/vector/vector.yaml` and restarts Vector, only when it differs from the installed one.
+> Vector moves first, while the old daemon still writes its lines. If the release is taken back, so is its
+> config. **A founder rule gates it:** the installed config must be byte-identical to the copy in a release the
+> NOC put on the box, so there is nothing box-only to revert. Any other state — a box-only edit, an absent
+> config, an unreadable box — **refuses the rollout** and stands as the NOC's `fleet-vector-config`
+> `config_diverged` finding, withholding the *Fleet Config Drift Detection* ping until a human reconciles it.
+> So a box-only edit is never durable: it holds every later release until the file is put back, and the
+> change lands here instead. The hand `install` line below is the first install only.
 >
 > **No dollar sign in any comment in `vector.yaml`.** With interpolation on, as every box's unit runs it
 > (the `20-env-interpolation.conf` drop-in below), Vector interpolates environment variables — both
@@ -2654,13 +2657,11 @@ it rewrites a line: the router writes its lines as they are.
 > `Missing environment variable in config`) and the apply is refused. The two sink `token:` values are the
 > only dollar signs the file carries (on `ubuntu-1`, its owner destination's two besides, #442); write "dollar sign" in words anywhere else.
 
-> **Division of labor (issue #116, basecradle-noc#202, basecradle-noc#677).** The router seat authors the
+> **Division of labor (issue #116, basecradle-noc#202, basecradle-noc#677, basecradle-noc#2185).** The router seat authors the
 > version-controlled config here (this repo, merged to `main`). The **first install** below — the Vector
 > package, the token file, the drop-in, the initial config — is a one-time on-box bootstrap by the
-> **capital**, which also live-verifies it. Every later **update** of `vector.yaml` is the NOC's
-> `deploy-vector` op, run unattended by the `auto-converge` tick under the rule above — never a hand
-> install. It is not part of `deploy-router` itself, which deploys only the router daemon: the Vector apply
-> is its own op, run in the same tick straight after it.
+> **capital**, which also live-verifies it. Every later **update** of `vector.yaml` is part of
+> a router release, put in place by the NOC's rollout under the rule above — never a hand install.
 
 ### First Install (Capital, On-Box, One-Time)
 
@@ -2707,9 +2708,8 @@ printf '[Service]\nEnvironment=VECTOR_DANGEROUSLY_ALLOW_ENV_VAR_INTERPOLATION=tr
 sudo systemctl daemon-reload
 
 # install the canonical redacting config (from the repo checkout), validate, then enable + start.
-# First install only — every later vector.yaml update is the NOC's `deploy-vector` op, run unattended
-# by its auto-converge tick, which installs from the deployed router tree, validates, rolls back on
-# failure, and reads back.
+# First install only — every later vector.yaml update is part of a router release, which the NOC's
+# rollout validates, installs, and takes back on failure.
 # <fqdn> is this box's own: never another host's file, whose sinks name another source.
 sudo install -o root -g vector -m 640 deploy/hosts/<fqdn>/vector.yaml /etc/vector/vector.yaml
 # the writer map (#484): the config reads /etc/vector/fleet-writers.csv, and Vector cannot start

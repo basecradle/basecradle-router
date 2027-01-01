@@ -34,7 +34,7 @@ RandomizedDelaySec=5min
 # Persistent=false (the default) ON PURPOSE: a reboot must happen ONLY in this host's
 # window, never as a catch-up at an arbitrary time. Persistent=true would fire the
 # service immediately when the timer starts after a missed run (box was off across
-# its window, or the NOC's deploy-router op re-arms it with `enable --now` after
+# its window, or the NOC's router rollout re-arms it with `enable --now` after
 # inactivity) — and if a reboot were pending that would reboot the box off-window.
 # Missing one day's window is harmless: the next day's window catches the
 # still-pending reboot. (Contrast the DRIFT timer, which keeps Persistent=true —

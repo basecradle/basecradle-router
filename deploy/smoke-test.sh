@@ -78,8 +78,8 @@
 #
 # Runs ON THE BOX (it reads the signing secret + trusted-actor list from
 # router.env, which is router:router 0600 — the daemon's account and root only). The
-# NOC's deploy-router op runs it on-box after a restart, rolling the deploy back on
-# failure; you can also run it by hand:
+# NOC runs it on-box after it restarts the daemon onto a release, and takes the release
+# back on failure; you can also run it by hand:
 #   sudo deploy/smoke-test.sh <fqdn>
 #
 # <fqdn> is the router host this box IS — the same token the NOC's per-host ops take,
@@ -1015,11 +1015,8 @@ fi
 #
 # The mask is a rewrite to a path that names no route, so the daemon answers it exactly as
 # it answers any unknown source (#428). This case deliberately asserts only the 404, never
-# that the answer equals an unknown source's: the NOC runs this script against a freshly
-# deployed tree BEFORE it applies that tree's Caddyfile, and the previous Caddyfile answered
-# the path itself, so an equality check here would fail the deploy and roll it back, and the
-# Caddyfile apply is held behind a deploy that did not land. tests/test_caddyfile.py pins
-# the rewrite offline instead.
+# that the answer equals an unknown source's: tests/test_caddyfile.py pins the rewrite
+# offline.
 #
 # Case 8 self-gates like basecradle's: skipped if the secret is unset, and skipped if
 # the running daemon does not serve the route (a bad-sig probe returns 404, not 401).
@@ -1171,21 +1168,15 @@ assert_foreign_argv_hidden "other accounts' argv hidden inside the wake's namesp
 # every other case would stay green while the edge sent none of the set (#428, #432).
 #
 # The expected values are read from the INSTALLED Caddyfile, never from this tree's copy
-# and never from a second copy here, for the reason case 7 gives: the NOC runs this script
-# against a new tree BEFORE it applies that tree's Caddyfile, so a smoke assertion must hold
-# under the old file and the new one alike (deploy/README.md), and only the file Caddy runs
-# says what Caddy should send. What reading the installed file cannot catch is a file that
-# simply stopped setting a header, which would be asserted against nothing, so a floor
-# backs it: the six headers of #428 and #432, names only, never values.
+# and never from a second copy here, because only the file Caddy runs says what Caddy
+# should send. What reading the installed file cannot catch is a file that simply stopped
+# setting a header, which would be asserted against nothing, so a floor backs it: the six
+# headers of #428 and #432, names only, never values.
 #
-# The floor obeys the same old-and-new rule, so it moves in one direction per commit:
-#   - It may SHRINK in the commit that drops a header from the tree's Caddyfiles, which
-#     `tests/test_edge_headers.py` forces, since it pins the floor inside every one of them.
-#   - It may GROW only after every router box's INSTALLED Caddyfile already sets the new
-#     name: a floor that grew in the same commit as the Caddyfile would fail every box
-#     before that Caddyfile was applied, roll the deploy back, and hold the apply behind it.
-#     A header added to the Caddyfile is asserted from the first apply regardless; only the
-#     floor waits.
+# The floor moves in the same commit as the tree's Caddyfiles, both ways: a release's smoke
+# test runs with that release's Caddyfile installed (deploy/README.md).
+# `tests/test_edge_headers.py` pins the floor inside every one of them, and
+# `tests/test_caddyfile.py` pins it to the whole set.
 #
 # The reader takes only the two forms this tree writes, each directly in the host's site
 # block. One is `header <Name> "<value>"` with a value that is literal: no surrounding

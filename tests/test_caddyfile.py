@@ -189,9 +189,8 @@ CSP = "Content-Security-Policy"
 def test_the_smoke_tests_floor_is_the_set_this_file_pins() -> None:
     """The live gate's floor (#437) is HSTS plus this set, so the set is written once.
 
-    The floor may lag a header this set gains, never lead it: it grows only after every
-    box's installed Caddyfile sets the name (deploy/smoke-test.sh). A failure here after
-    adding a header means the floor waits, not that it is wrong.
+    A header this set gains goes into the floor in the same commit: a release's smoke test
+    runs with that release's Caddyfile installed (deploy/smoke-test.sh).
     """
     script = (Path(__file__).resolve().parents[1] / "deploy" / "smoke-test.sh").read_text()
     match = re.search(r"^EDGE_FLOOR_HEADERS=\(\n(.*?)^\)", script, re.DOTALL | re.MULTILINE)

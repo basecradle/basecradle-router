@@ -1,3 +1,4 @@
+# The NOC's router rollout puts this file in place. A copy changed by hand on the server is never written over: the rollout refuses.
 # BaseCradle fleet router — TLS front end for the webhook endpoint.
 #
 # Install to /etc/caddy/Caddyfile (replacing the package default), then
@@ -106,7 +107,7 @@ red.basecradle.com {
 
 	reverse_proxy 127.0.0.1:8000 {
 		# Hold a request across a daemon restart instead of answering it 502 (#264). Every
-		# merge to main restarts the daemon (the NOC's unattended deploy tick), and while
+		# merge to main restarts the daemon (the NOC's router rollout), and while
 		# uvicorn's listener is down the dial is refused. With no retry, Caddy answered 502
 		# at once, and GitHub does not redeliver a failed webhook, so a delivery that
 		# landed in that gap was a lost wake. Now Caddy re-dials every 250 ms (the

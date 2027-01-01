@@ -8,10 +8,9 @@ without saying why:
 * **The reader misses nothing.** Every `header` line in every host's Caddyfile in this
   tree is one the shipped reader extracts, checked against an independent parse, so a
   header the edge sets is a header the gate asserts.
-* **The floor holds under the old Caddyfile and the new one.** Every floor name is set by
-  every host's Caddyfile here. Reading the installed file is what keeps the
-  gate passing under both (`deploy/README.md`), and the floor is what keeps an installed
-  file that stopped setting a header from passing vacuously.
+* **The floor holds under every host's Caddyfile.** Every floor name is set by every one
+  here, and the floor is what keeps an installed file that stopped setting a header from
+  passing vacuously.
 * **The gate discriminates.** A fake `curl` answers with each failure shape (absent,
   wrong value, sent twice, the wrong protocol, no answer) and each must FAIL, while the
   full set must PASS: a gate that always passes is as useless as one that always fails.
@@ -120,9 +119,8 @@ def _floor(tmp_path: Path) -> list[str]:
 def test_the_floor_is_set_by_every_hosts_caddyfile(caddyfile: Path, tmp_path: Path) -> None:
     """A floor header dropped from the tree must leave the floor in the same commit.
 
-    The other direction (the floor growing) cannot be pinned here: it waits until every
-    box's INSTALLED Caddyfile sets the name, which only the boxes know (smoke-test.sh).
-    `tests/test_caddyfile.py` pins the floor to the set it pins, so there is one list.
+    `tests/test_caddyfile.py` pins the other direction: the floor is the whole set it pins,
+    so there is one list.
     """
     floor = _floor(tmp_path)
     names = {name for name, _ in _independent_parse(caddyfile)}

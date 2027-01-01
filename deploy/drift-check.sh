@@ -34,14 +34,15 @@
 # src/**, pyproject.toml, uv.lock) is classified daemon-relevant, derived from the
 # real tree rather than restated by hand.
 #
-# Runs ON THE BOX (it reads the local deploy stamp). The deploy op runs it as its
-# final confirm step; a systemd timer (deploy/systemd/basecradle-router-drift.timer)
-# runs it on a schedule so drift surfaces even when no one is deploying.
+# Runs ON THE BOX (it reads the local deploy stamp), from a systemd timer
+# (deploy/systemd/basecradle-router-drift.timer), so drift surfaces even when no one is
+# deploying.
 #
-# What CLOSES the gap this reports is the NOC's auto-converge tick, not a human
-# (basecradle-noc#672): every 15 min it deploys main when the daemon is behind it. So a
-# red here that persists past ~45 min from the merge means that unattended deploy failed
-# or was held — read the NOC's router-deploy ledger — not that nobody ran it.
+# What CLOSES the gap this reports is the NOC's router rollout, not a human
+# (basecradle-noc#2185): it begins within about five minutes of main moving and takes the
+# servers in turn. So a red here that persists means that the rollout has not reached this
+# box, is held, was refused, or went back — `basecradle-noc rollout show <id>` on the NOC
+# says which — not that nobody ran it.
 #
 set -euo pipefail
 
@@ -98,7 +99,7 @@ list_paths() {
 }
 
 [[ -r "$STAMP" ]] || {
-	red "DRIFT: no deploy stamp at $STAMP — the deployed version is unknown. Deploy with 'basecradle-noc deploy-router <sha>'."
+	red "DRIFT: no deploy stamp at $STAMP — the deployed version is unknown. On a server's first router, 'basecradle-noc deploy-router <sha>' writes it; on any other, this is a finding for the NOC."
 	exit 1
 }
 
@@ -130,7 +131,7 @@ trap 'rm -rf "$work"' EXIT
 unclassifiable() {
 	red "DRIFT — deployed ${deployed:0:12} != origin/main ${main:0:12}, and the gap could NOT be classified:"
 	red "  $1"
-	red "Treating an unclassifiable gap as drift (fail-closed). Redeploy with 'basecradle-noc deploy-router <sha>' to close it."
+	red "Treating an unclassifiable gap as drift (fail-closed). The NOC's router rollout is what closes a gap."
 	exit 1
 }
 
@@ -165,7 +166,7 @@ if [[ -n "$relevant" ]]; then
 	red "  origin/main: ${main}"
 	red "  daemon-relevant changes in the gap:"
 	list_paths "$relevant"
-	red "Redeploy with 'basecradle-noc deploy-router <sha>' to close the gap."
+	red "The NOC's router rollout closes the gap: read where it stands on the NOC ('basecradle-noc rollout show <id>')."
 	exit 1
 fi
 

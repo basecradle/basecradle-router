@@ -618,9 +618,10 @@ def test_configure_logging_suppresses_the_up_access_line_and_nothing_else() -> N
         _with_clean_package_logger(lambda _pkg: configure_logging(stream=io.StringIO()))
         assert access.filter(_access_record("/up")) is False  # the monitor's probe: dropped
         assert access.filter(_access_record("/up?x=1")) is False  # query string and all
-        # Everything else still logs — this is a scalpel, not a mute button.
-        assert access.filter(_access_record("/webhooks/github")) is True
-        assert access.filter(_access_record("/upload")) is True  # a prefix match would be a bug
+        # Everything else still logs — this is a scalpel, not a mute button. Truthy, not
+        # `is True`: from Python 3.12 a logger that keeps a record returns the record.
+        assert access.filter(_access_record("/webhooks/github"))
+        assert access.filter(_access_record("/upload"))  # a prefix match would be a bug
 
     _with_clean_access_logger(check)
 
@@ -639,7 +640,7 @@ def test_the_up_filter_keeps_a_record_it_cannot_parse() -> None:
             args=None,
             exc_info=None,
         )
-        assert access.filter(odd) is True
+        assert access.filter(odd)
 
     _with_clean_access_logger(check)
 

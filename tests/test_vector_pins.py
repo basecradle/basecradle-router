@@ -3,7 +3,7 @@
 The log forwarder is the edge where a secret is stopped on its way off a server
 (`constitution.md` → Security and Responsibility, "Secrets are stopped at two edges"). @origin
 approved the block's bytes, and a merge that changes a host's file is installed on that server by
-the NOC's next `auto-converge` tick, so no rule is added, dropped or edited by accident: the digest
+the NOC's next router rollout, so no rule is added, dropped or edited by accident: the digest
 here moves in the same change, on purpose, with every host's file.
 """
 
