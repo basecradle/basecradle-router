@@ -1,3 +1,4 @@
+# The NOC's router rollout puts this file in place. A copy changed by hand on the server is never written over: the rollout refuses.
 # BaseCradle router (ai.basecradle.com) — Better Stack Vector config
 # (telemetry: host metrics + redacted journald).
 #
