@@ -80,7 +80,7 @@ _ACCESS_LOGGER = "uvicorn.access"
 
 logger = logging.getLogger("basecradle_router.server")
 
-#: Where the NOC's ``deploy-router`` op stamps the commit it deployed (world-readable
+#: Where the NOC stamps the commit it put live on this box (world-readable
 #: ``0644``, part of the on-box contract in ``deploy/README.md`` — the same file
 #: ``drift-check.sh`` reads). The startup banner quotes it, so the log *itself* says
 #: which bytes the running daemon is: the merged≠live gap (#54) made visible at boot.

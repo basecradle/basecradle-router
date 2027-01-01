@@ -6,13 +6,12 @@
 # CLAUDE.md passes green and says so in the journal (issue #189) — those change
 # nothing the box runs, and an alarm that is routinely red for a harmless reason is
 # the one that gets waved through when it finally matters. It only reads — this unit
-# never deploys. What closes the gap is the NOC's auto-converge tick, which deploys
-# main unattended within one tick of a merge (basecradle-noc#672) through the same
-# `basecradle-noc deploy-router` flow a captain can hand-run: the box pulls a SHA the
-# NOC's offline gate confirmed is branch-protected main, so there is still no
-# credential on the box and no push-CD (deploy/README.md Part 3). A failure here that
-# outlives the NOC's 45-min drift window means that unattended deploy failed or was
-# held — read the NOC's router-deploy ledger.
+# never deploys. What closes the gap is the NOC's router rollout, which begins within
+# about five minutes of main moving, with no person (basecradle-noc#2185): the box pulls
+# the commit at the tip of branch-protected main, so there is still no credential on the
+# box and no push-CD (deploy/README.md Part 3). A failure here that persists means the
+# rollout has not reached this box, is held, was refused, or went back — read it on the
+# NOC with `basecradle-noc rollout show <id>`.
 #
 # Install to /etc/systemd/system/, then:
 #   systemctl daemon-reload && systemctl enable --now basecradle-router-drift.timer
@@ -24,7 +23,7 @@ Documentation=https://github.com/basecradle/basecradle-router
 [Service]
 Type=oneshot
 # Runs as the unprivileged daemon user (NOT root — least privilege): it only reads
-# the deploy stamp and reaches github.com over https. The NOC's deploy-router op
+# the deploy stamp and reaches github.com over https. The NOC's switch of a release
 # writes the stamp 0644, and /etc/basecradle-router is 750 root:router, so `router`
 # traverses the dir as a group member and reads the stamp without sudo — no false
 # "no stamp" alarm.

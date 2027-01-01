@@ -308,7 +308,7 @@ ADVISORIES_NEXT = (
     'advisories read against the router on this issue (CLAUDE.md → "Responding to the Daily '
     "Dependency Scan\"). `uv.lock` is what the daemon's box installs, development group "
     "included (the deploy's `uv sync --locked`), so the fix is live only once the NOC's "
-    "unattended deploy has carried that merge to the box; nothing here is released. An "
+    "router rollout has carried that merge to every box; nothing here is released. An "
     "advisory that does not apply here is dismissed in `osv-scanner.toml` (`[[IgnoredVulns]]`, "
     "with its reason and an `ignoreUntil`). Closing this issue dismisses nothing: while an "
     "advisory stands, the next scan files a new issue."

@@ -129,6 +129,17 @@ jobs:
       - name: Test
         run: uv run pytest
 
+      # THE BOXES' PYTHON (#625). Every fleet server runs the daemon on Python 3.12.16, and the
+      # lock gives that interpreter newer releases of some packages than it gives 3.10, uvicorn
+      # among them. So the same suite runs again on the boxes' interpreter, with what the lock
+      # gives it, in an environment of its own: the `.venv` the root steps below use stays 3.10.
+      # The NOC chooses the boxes' interpreter; move this pin with it. A STEP, so the required
+      # status context stays the single `CI`.
+      - name: Test on the Boxes' Python
+        env:
+          UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/venv-boxes-python
+        run: uv run --locked --python 3.12.16 pytest
+
       # THE REAL PROCESS TREE (#404). tests/test_stop_wake_tree.py stops a real
       # `sudo -> runuser -> <binary>` wake with the real stop-wake, which takes root; the
       # step above runs as `runner`, where it skips. Here it runs as root on the job's

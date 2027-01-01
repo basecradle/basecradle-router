@@ -78,8 +78,8 @@
 #
 # Runs ON THE BOX (it reads the signing secret + trusted-actor list from
 # router.env, which is router:router 0600 — the daemon's account and root only). The
-# NOC's deploy-router op runs it on-box after a restart, rolling the deploy back on
-# failure; you can also run it by hand:
+# NOC runs it on-box after it restarts the daemon onto a release, and takes the release
+# back on failure; you can also run it by hand:
 #   sudo deploy/smoke-test.sh <fqdn>
 #
 # <fqdn> is the router host this box IS — the same token the NOC's per-host ops take,

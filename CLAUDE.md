@@ -79,7 +79,7 @@ Secrets are stopped at two edges and nowhere inside (`constitution.md` → Secur
 
 - **Nothing in the router rewrites a log line.** `logfmt`, `claude_stream` and `wake-runner`'s `jq` fallback flatten, quote and cut a line to keep its shape, never to hide what it says. A redaction, a secret-shape rule or a test for either is never added to them.
 - **The router keeps the secrets it holds out of its own output:** `secret.Secret` renders as a fixed mask, and `marker.redact` drops a probe signature. Those two are the whole of it.
-- **The Vector files are the forwarder's edge** (`deploy/hosts/*/vector.yaml`), the one place a log line is redacted. Each carries one approved block (#588): the known formats of the keys we provision, one rule per format, and nothing that guesses; a line no rule matches ships raw. `@origin` approves its bytes, and `tests/test_vector_pins.py` holds every host's copy to one digest. A merge that changes a host's file is installed on that server by the NOC's next tick, so the block changes only when the issue being worked orders it, on every host in the same change.
+- **The Vector files are the forwarder's edge** (`deploy/hosts/*/vector.yaml`), the one place a log line is redacted. Each carries one approved block (#588): the known formats of the keys we provision, one rule per format, and nothing that guesses; a line no rule matches ships raw. `@origin` approves its bytes, and `tests/test_vector_pins.py` holds every host's copy to one digest. A merge that changes a host's file is installed on that server by the NOC's next router rollout, so the block changes only when the issue being worked orders it, on every host in the same change.
 
 ### Proving the router's own claims — the green-while-absent instrument
 
@@ -126,11 +126,11 @@ This is **not** a published package — the router daemon **runs on the fleet's 
 
 **basecradle-router AI builds and maintains the router daemon's code — it never deploys it.** Writing, testing, self-reviewing, and merging the daemon to `main` is the whole of this agent's job; **putting the daemon on any fleet box is the NOC's job — never this agent's.** The router-AI is a **tenant** on those boxes, not their operator; the capital owns and operates them. This is constitutional law — *"One deployer for the fleet's machines: the NOC … a captain builds and maintains software but never deploys it"* (`constitution.md` → Operational Baselines). **Do not run a deploy against any box, ever — not by reflex, not "just this once."** (Keep the router daemon / builder-AI / repo distinction straight — "the router self-deploys" is a category error; a daemon has no agency, so build/deploy verbs belong to an AI or the NOC. See the Naming law in the shared Cross-Repo Handoffs block.)
 
-**The router-AI's Definition of Done ends at merged + green:** tested offline (`ruff` + `pytest`) → self-reviewed → merged to `main`. Merging is not deploying — the NOC's unattended `auto-converge` tick carries `main` to each box, and that step is not this agent's — so "still running stale code" is never your cue to deploy; it is a finding to hand to the capital.
+**The router-AI's Definition of Done ends at merged + green:** tested offline (`ruff` + `pytest`) → self-reviewed → merged to `main`. Merging is not deploying — the NOC's unattended router rollout carries `main` to each box, and that step is not this agent's — so "still running stale code" is never your cue to deploy; it is a finding to hand to the capital.
 
 **Never route around a safety stop.** A narrowing of this agent's own authority (like this very rule) still goes through a founder's signature, and a box running stale code is a finding for the capital, never a reason to self-deploy.
 
-To author or maintain the `deploy/` contract (the version-controlled config the NOC's `deploy-router` op consumes) or to reason about how a merge reaches the live box, invoke the `router-deploy-contract` skill.
+To author or maintain the `deploy/` contract (the version-controlled config the NOC's router rollout consumes) or to reason about how a merge reaches the live box, invoke the `router-deploy-contract` skill.
 
 ## Responding to the Daily Dependency Scan
 
@@ -139,7 +139,7 @@ To author or maintain the `deploy/` contract (the version-controlled config the 
 - **The issue.** Findings land as one issue, `[SECURITY] Dependency Advisories Against main (Daily Scan)`. High or Critical carries `needs-human` and pages `@origin`. Anything lower carries `needs-capital`.
 - **Closing dismisses nothing.** The workflow never closes the `[SECURITY]` issue, and closing it by hand dismisses nothing.
 - **Decisions in code.** The decisions live in tested code, `.github/scripts/dependency_security_scan.py`. The workflow writes the issue as this repository's own bot, `basecradle-router-ai[bot]` (basecradle#870), because a label `GITHUB_TOKEN` applies would page nobody. Its `needs-human` is @origin's standing ruling applied by the workflow (2026-11-05, basecradle#750), never this agent's own escalation.
-- **The fix.** A fix is a minimal lock bump, and it is live only once the NOC's unattended deploy carries it, never by this agent's hand.
+- **The fix.** A fix is a minimal lock bump, and it is live only once the NOC's router rollout carries it, never by this agent's hand.
 
 To respond to the issue, a red scan run, or an advisory found any other way, invoke the `security-scan-bump` skill.
 

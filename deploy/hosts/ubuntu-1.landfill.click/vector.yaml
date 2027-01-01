@@ -7,14 +7,16 @@
 # hardened edge one after an unredacted-journald secret leak). First install and the full contract:
 # deploy/README "Part 5 — Telemetry".
 #
-# HOW A MERGE REACHES THE BOX (basecradle-noc#677 / #680) — unattended, with no human, in one NOC
-# `auto-converge` tick. The tick's router deploy mirrors this file into the deployed tree, and the same
-# tick installs it to /etc/vector/vector.yaml with the NOC's `deploy-vector` op (validate, install,
-# restart, roll back on failure, read the landing back) — but ONLY while the installed copy is still
-# byte-identical to this file's copy in the previously deployed router tree, i.e. what the NOC last
-# shipped. Any other state holds the apply: a box-only edit to /etc/vector/vector.yaml is never
-# overwritten, and it stays a red `config_diverged` drift finding for a human. So a change made only
-# on the box is never durable — it holds every later apply until the same change lands here.
+# HOW A MERGE REACHES THE BOX (basecradle-noc#2185) — with no person, by the NOC's router rollout. A
+# release is one commit of `main`, and this file is part of it, beside the daemon and this server's
+# Caddyfile. The NOC begins a rollout within about five minutes of `main` moving and takes the servers
+# in turn. On each it builds the release beside the running one and validates this file there. Then,
+# when no wake is running, it switches the whole release in, and restarts Vector only if this file
+# changed. A switch that fails is taken back whole, this file included. The rollout replaces
+# /etc/vector/vector.yaml ONLY while the installed copy is byte-identical to this file in a release
+# the NOC put on the server. A box-only edit is never overwritten: the rollout is refused, and the edit
+# stays a red `config_diverged` drift finding for a human. So a change made only on the box is never
+# durable — it holds every later release until the file is put back, and the change lands here instead.
 #
 # NO DOLLAR SIGN IN ANY COMMENT. Vector interpolates environment variables across the whole file
 # before it parses the YAML, so comments are NOT exempt: a dollar sign in a comment can fail the NOC's
