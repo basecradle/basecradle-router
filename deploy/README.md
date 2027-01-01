@@ -1900,9 +1900,8 @@ the wrapper and the managed units in lockstep with `main`.)
     gracefully when Caddy does not already run it, and then runs `smoke-test.sh` live. A failure takes the
     whole release back, the Caddyfile included. A release that changes the Caddyfile is refused on a box
     whose probe route is not armed, and any release is refused on a box whose installed Caddyfile is not
-    byte-identical to one the NOC put there; either waits for a person. A hand-run `deploy-router` leaves
-    an armed box's Caddyfile as it is and runs the smoke test, so **a smoke assertion must hold under both
-    the old Caddyfile and the new one**, or that op fails and rolls back.
+    byte-identical to one the NOC put there; either waits for a person. So the smoke test always runs with
+    its own release's Caddyfile installed, and the two can change in one commit.
 - **The ASGI entrypoint** `basecradle_router.app:create_app` + the `uvicorn` dependency (#37) — the
   composition root the systemd unit's `ExecStart` runs.
 - **The admin CLI wrapper** (`deploy/bin/router-admin`, #198) — the one stable path the NOC's converge
@@ -2074,9 +2073,9 @@ passes its proof before the next one begins. On each server:
 - **It begins only when every server is well on what it runs.** A Vector config or a Caddyfile changed by
   hand on a box is never written over: the rollout is refused until the file is put back.
 - **Where one stands** is on the NOC: `basecradle-noc rollout show <id>`.
-- **The drift window.** The NOC's `router-drift` guard gives a behind daemon a window of its own (45 minutes
-  on the first server), measured from the merge, and reads a server that an open rollout of `main` has yet to
-  reach as pending. A server whose switch failed is a finding at once.
+- **The drift window.** The NOC's `router-drift` guard gives a behind daemon a window of its own (45 minutes),
+  measured from the merge, and reads a server that an open rollout of `main` has yet to reach as pending. A
+  server whose switch failed is a finding at once.
 - **This is not push-CD.** The box pulls a content-addressed SHA that is the tip of branch-protected,
   CI-gated `main`, with no GitHub credential on the box (*Why the box pulls* below). github.com TLS
   authenticates the source; the SHA verifies the bytes.
@@ -2090,11 +2089,11 @@ basecradle-noc deploy-router <sha>
 ```
 
 A rollout changes a router that is already there. A server that has never had one gets its first from
-`deploy-router`, which the NOC also keeps as a hand-run way to put a commit on a box. It works in the live
-tree, not beside it: it narrows the ownership of `app/`, mirrors the commit in (protecting `.venv`), runs
-`uv sync --locked`, installs the helpers and units, stamps the SHA, restarts, and runs the live smoke test. A
-failure rolls back to the prior SHA, which it fetches and builds again. It takes the same lock on the box as
-the rollout's ops, so the two never change one router at once.
+`deploy-router`, which the NOC also keeps to lay again the release a box already runs. It refuses any other
+commit. It works in the live tree, not beside it: it narrows the ownership of `app/`, mirrors the commit in
+(protecting `.venv`), runs `uv sync --locked`, installs the helpers and units, stamps the SHA, restarts, and
+runs the live smoke test. It takes the same lock on the box as the rollout's ops, so the two never change one
+router at once.
 
 #### The on-box contract the op consumes — the router repo owns these (confirmed, basecradle#395)
 The router owns the **contract** (the *what* — stable paths, names, and artifacts); the NOC owns the deploy
@@ -2229,16 +2228,13 @@ Case 10 reads the **edge's** answer rather than the daemon's (#437):
 `tests/test_caddyfile.py` pins the set in this tree's Caddyfiles, but nothing else on the box read a
 response header, so an installed file that diverged from the repo's, or a Caddy release that stopped
 applying `header` to a proxied answer, left every other case green. The expected values are read from the
-**installed** file (`CADDYFILE`, default `/etc/caddy/Caddyfile`), never from the tree's copy, because the
-smoke test runs against a new tree *before* its Caddyfile is applied and must hold under both (*How a change
-reaches the box*, above). A **floor** of the six header names backs it, so an installed file that stopped
-setting one fails rather than being asserted against nothing. The floor obeys the same old-and-new rule,
-so it moves one way per commit: it **shrinks** in the commit that drops a header from the tree
-(`tests/test_edge_headers.py` pins it inside every host's Caddyfile here, which forces that), and it
-**grows** only after every box's *installed* Caddyfile already sets the new name, since a floor that grew
-with the Caddyfile would fail every box before the apply and hold the apply behind the rollback. A header
-added to the Caddyfile is asserted from its first apply regardless; only the floor waits.
-`tests/test_caddyfile.py` pins the floor to the header set it pins, so the set is written once. The reader
+**installed** file (`CADDYFILE`, default `/etc/caddy/Caddyfile`), never from the tree's copy, because only
+the file Caddy runs says what Caddy should send. A **floor** of the six header names backs it, so an
+installed file that stopped setting one fails rather than being asserted against nothing. The floor moves in
+the same commit as the Caddyfiles, both ways, because a release's smoke test runs with that release's
+Caddyfile installed (*How a change reaches the box*, above): `tests/test_edge_headers.py` pins it inside
+every host's Caddyfile here, and `tests/test_caddyfile.py` pins it to the header set it pins, so the set is
+written once. The reader
 takes only the form this tree writes, `header <Name> "<value>"` directly in the host's site block with a
 literal value (no surrounding whitespace, no `{…}` placeholder Caddy would substitute), and refuses any
 other `header` line by line number rather than guessing. Each header is
@@ -2583,9 +2579,9 @@ like a real one (basecradle-noc#1518). The kernel vouches for `_UID`, so `ai_edg
   Vector next starts, and its lines are marked meanwhile; `systemctl start
   basecradle-router-writers.service` rebuilds the map at once.
 - **The drop-in is installed on the box like the other two** (First Install below, and the NOC for a
-  box already running). Until it is, the daemon's own unit is what builds the map, and the NOC's tick
-  deploys the daemon before it applies `vector.yaml`, so the map is in place before the config that
-  reads it.
+  box already running). Until it is, the daemon's own unit is what builds the map, and the NOC's
+  rollout starts Vector on a changed `vector.yaml` before it restarts the daemon, so a config that reads
+  the map for the first time needs the drop-in there first.
 
 `tests/vector/ai_writers.yaml` runs every writer the look-back found real, and each kind of impostor,
 through the shipped VRL against a map the real `fleet-writers` built from a fabricated box;

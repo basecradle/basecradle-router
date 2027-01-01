@@ -99,7 +99,7 @@ list_paths() {
 }
 
 [[ -r "$STAMP" ]] || {
-	red "DRIFT: no deploy stamp at $STAMP — the deployed version is unknown. Deploy with 'basecradle-noc deploy-router <sha>'."
+	red "DRIFT: no deploy stamp at $STAMP — the deployed version is unknown. On a server's first router, 'basecradle-noc deploy-router <sha>' writes it; on any other, this is a finding for the NOC."
 	exit 1
 }
 
