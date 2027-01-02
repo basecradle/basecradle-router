@@ -176,6 +176,10 @@ class _Handler(socketserver.BaseRequestHandler):
         uid = self.server.peer_uid(sock)
         if uid != 0:
             logger.warning("event=control_refused %s", log_fields(reason="not_root", uid=uid))
+            # Taken and dropped, never parsed: hanging up on an unsent or unread request would
+            # cost the caller the refusal (a broken pipe, or a reset).
+            with contextlib.suppress(OSError, ValueError):
+                _read_line(sock)
             self._answer({"ok": False, "error": "only root may discard or read what waits"})
             return
         try:

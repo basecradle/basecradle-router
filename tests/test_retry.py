@@ -770,8 +770,9 @@ def test_a_read_says_what_a_discard_would_take_and_changes_nothing(
     }
 
     rig.lock.held = False  # and what waited runs at release, as it would have
-    released = rig.released(10.0)
-    assert [_wake_stage(result) for result in released] == [(Stage.WAKE, Outcome.OK)] * 2
+    ran = [*rig.released(60.0), *rig.released(10.0)]  # the retry's timer, then the lock's poll
+    assert [_wake_stage(result) for result in ran] == [(Stage.WAKE, Outcome.OK)] * 3
+    assert rig.pipeline.waiting("nova").waiting == ()
 
 
 def test_a_read_and_a_discard_name_the_same_deliveries() -> None:
@@ -807,6 +808,18 @@ def test_a_read_counts_a_waiting_delivery_in_the_queue_once() -> None:
     report = rig.pipeline.waiting("nova", queued=queued)
     assert [item.event for item in report.waiting] == [event]
     assert report.queued == 1
+
+
+def test_a_read_after_a_discard_never_counts_what_was_thrown_away() -> None:
+    # Discarded in the queue, behind a running wake: it stays there until its turn ends it.
+    rig = _Rig(_Waker())
+    [event] = _paused(rig, 1)
+    rig.retries.start(lambda _agent, _event: None)
+    rig.timers.fire_next()
+    behind = _event(timeline=TIMELINES[5])
+    rig.pipeline.discard("nova", reason="flush after the roll", by="john")
+    report = rig.pipeline.waiting("nova", queued=lambda _a: [event, behind])
+    assert (report.waiting, report.queued) == ((), 1)
 
 
 def test_discard_never_takes_a_running_wake() -> None:

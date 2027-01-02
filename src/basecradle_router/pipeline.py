@@ -960,12 +960,14 @@ class Pipeline:
 
         A read, so it changes nothing and logs nothing. ``queued`` is read before the
         schedule: a delivery that leaves the queue and pauses between the two reads is then
-        in both, and counted once as waiting, never missed by both.
+        in both, and counted once as waiting, never missed by both. One a discard already
+        threw away can sit in the queue until its turn ends it unrun: it is in neither count.
         """
         agent_key = check_slug(agent_key, "agent")
         in_queue = [] if queued is None else queued(agent_key)
         waiting = self.retries.waiting_for(agent_key)
-        behind = sum(1 for event in in_queue if not any(event is w.event for w in waiting))
+        known = [item.event for item in waiting] + self.retries.thrown_in_queue(agent_key)
+        behind = sum(1 for event in in_queue if not any(event is k for k in known))
         return WaitingReport(agent=agent_key, waiting=tuple(waiting), queued=behind)
 
     def _log_resumed(

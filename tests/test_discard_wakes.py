@@ -31,6 +31,7 @@ import socket
 import stat
 import sys
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -584,6 +585,28 @@ def test_a_daemon_that_never_answers_is_75_once_the_wait_runs_out(
         thread.join(timeout=5)
         listener.close()
     assert "no answer:" in capsys.readouterr().err
+
+
+def test_a_refused_peer_gets_the_refusal_however_late_its_request_comes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Refused and hung up on before it sent, a caller would meet a broken pipe or a reset and
+    # never read why: the daemon takes the request first, unread, and then refuses.
+    monkeypatch.chdir(tmp_path)
+    act = _Calls()
+    sock = ControlSocket("control.sock", act, act.waiting, peer_uid=lambda _s: 1000)
+    assert sock.start()
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as peer:
+            peer.settimeout(5)
+            peer.connect("control.sock")
+            time.sleep(0.3)
+            peer.sendall(_line(REQUEST))
+            answer = json.loads(peer.recv(65536))
+    finally:
+        sock.stop()
+    assert answer == {"error": "only root may discard or read what waits", "ok": False}
+    assert act.calls == [] and act.reads == []
 
 
 # --- the read: --dry-run (#627) ------------------------------------------------------------

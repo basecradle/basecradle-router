@@ -398,6 +398,11 @@ class RetrySchedule:
         with self._lock:
             return [self._as_waiting(w) for w in self._waiting_locked(agent_key).values()]
 
+    def thrown_in_queue(self, agent_key: str) -> list[Event]:
+        """The deliveries a discard took that are still in the agent's queue, to end unrun there."""
+        with self._lock:
+            return [event for key, event in self._discarded.items() if key[0] == agent_key]
+
     def _waiting_locked(self, agent_key: str) -> dict[tuple[str, str], _Waiting]:
         """The one rule for what waits for an agent: its deliveries, but never a running wake."""
         return {
