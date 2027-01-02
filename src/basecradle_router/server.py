@@ -61,6 +61,7 @@ from basecradle_router.logfmt import (
 )
 from basecradle_router.models import Agent, Event
 from basecradle_router.pipeline import Outcome, Pipeline, PipelineResult, Stage
+from basecradle_router.retry import WaitingDelivery
 from basecradle_router.routes import InboundRequest
 from basecradle_router.routes.base import route_boot_summary, route_warm
 from basecradle_router.scheduler import WakeScheduler
@@ -249,9 +250,14 @@ class WebhookServer:
     ) -> None:
         self.pipeline = pipeline
         self.prefix = prefix
-        # The operator's discard (#570) reaches this daemon here, root alone; ``None`` (the
-        # default, and ``BASECRADLE_ROUTER_CONTROL_SOCKET=none``) opens no socket.
-        self._control = None if control_path is None else ControlSocket(control_path, self._discard)
+        # The operator's discard (#570), and the read of what it would take (#627), reach this
+        # daemon here, root alone; ``None`` (the default, and
+        # ``BASECRADLE_ROUTER_CONTROL_SOCKET=none``) opens no socket.
+        self._control = (
+            None
+            if control_path is None
+            else ControlSocket(control_path, self._discard, self._waiting)
+        )
         # The wake scheduler owns the thread pool and the per-agent queues: it runs the
         # pipeline's slow half fairly, one wake in flight per agent, on `lanes` threads
         # (basecradle-router#182). `lanes` is injected from config by the app factory;
@@ -368,16 +374,17 @@ class WebhookServer:
             "agent": report.agent,
             "count": len(report.discarded),
             "queued": report.queued,
-            "discarded": [
-                {
-                    "delivery": item.event.delivery_id,
-                    "source": item.event.source,
-                    "stream": item.event.stream_key,
-                    "waiting": "pause" if item.paused else "retry",
-                    "attempt": str(item.attempt),
-                }
-                for item in report.discarded
-            ],
+            "discarded": [_waiting_json(item) for item in report.discarded],
+        }
+
+    def _waiting(self, agent: str) -> dict:
+        """One ``discard-wakes --dry-run`` request: what waits, and nothing done to it (#627)."""
+        report = self.pipeline.waiting(agent, queued=self._scheduler.queued)
+        return {
+            "agent": report.agent,
+            "count": len(report.waiting),
+            "queued": report.queued,
+            "waiting": [_waiting_json(item) for item in report.waiting],
         }
 
     async def drain(self) -> None:
@@ -609,6 +616,17 @@ class WebhookServer:
             }
         )
         await send({"type": "http.response.body", "body": payload})
+
+
+def _waiting_json(item: WaitingDelivery) -> dict:
+    """One waiting delivery as ``discard-wakes`` prints it, read and discarded alike."""
+    return {
+        "delivery": item.event.delivery_id,
+        "source": item.event.source,
+        "stream": item.event.stream_key,
+        "waiting": "pause" if item.paused else "retry",
+        "attempt": str(item.attempt),
+    }
 
 
 def _status_for(result: PipelineResult) -> int:

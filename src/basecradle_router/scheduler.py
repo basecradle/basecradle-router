@@ -288,8 +288,9 @@ class WakeScheduler:
     def queued(self, key: str) -> list[Event]:
         """The deliveries in ``key``'s queue that have not started yet — a snapshot.
 
-        Its running wake is not among them. Read by an operator's discard (#570), to say
-        how many deliveries sit behind that wake, not yet waiting on anything.
+        Its running wake is not among them. Read by an operator's discard (#570) and its dry
+        run (#627), to say how many deliveries sit behind that wake, not yet waiting on
+        anything.
         """
         with self._cv:
             return [job.event for job in self._queues.get(key, ())]

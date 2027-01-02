@@ -141,7 +141,8 @@ the daemon's *wake targets*, resolved from the registry below. Provisioning them
       .handling-*.tmp              # transient, as .evidence-*.tmp: removed at the next sweep.
 /run/basecradle-router/            # systemd RuntimeDirectory, owned by `router` (0700), removed when
                                    #   the unit stops (#570)
-  control.sock                     # the daemon's control socket (0600): `discard-wakes`, run as
+  control.sock                     # the daemon's control socket (0600): `discard-wakes` (its
+                                   #   `--dry-run` read included), run as
                                    #   root, reaches the daemon here; served only to a root peer.
 ```
 
@@ -1239,6 +1240,31 @@ event=delivery_decision source=basecradle event_type=message.created decision=di
 event=wakes_discarded agent=nova count=1 queued=0 reason=operator detail="flush after the roll" by=john
 ```
 
+### Reading what waits — `discard-wakes --dry-run` (#627)
+
+What is waiting for one agent, before a hold is lifted or its wakes are discarded:
+
+```bash
+sudo /opt/basecradle-router/bin/discard-wakes --agent <slug> --dry-run
+```
+
+```
+waiting delivery=0192f3a4-… source=basecradle stream=0192aaaa-… waiting=pause attempt=1/4
+discard-wakes: agent=nova count=1 queued=0 dry_run=true
+```
+
+- **What it says**: what a discard would take at that moment, one `waiting` line per delivery with the
+  fields a discard prints, then `count=` (the wakes waiting, paused and scheduled retries alike) and
+  `queued=` (deliveries behind the agent's running wake, not waiting yet).
+- **What it never does**: discard, move, mark or run a wake. What waited before the read waits after it
+  and runs as it would have. The daemon logs nothing for it, so it writes no line another product reads.
+- **No reason is needed.** One given beside `--dry-run` is checked as a discard's is, and not sent.
+- **Root only**, over the same socket and the same peer check. It is an operation of its own there
+  (`waiting`), never a flag on `discard`, so no daemon can answer it by discarding.
+- **Exit codes**: `0` at least one wake is waiting, `3` none is, `69` the daemon was unreachable or
+  refused, `75` no answer came back that could be read, `77` not root, `2` usage. **Only `0` and `3` are
+  answers**: on any other code nothing is printed on stdout, and it is never to be read as zero.
+
 ### Stopping a wake — `stop-wake` (#386)
 
 An operator stops a runaway wake with the one sanctioned op, as root:
@@ -2103,7 +2129,7 @@ The router owns the **contract** (the *what* — stable paths, names, and artifa
 | Contract | What the NOC does with it |
 |---|---|
 | `/opt/basecradle-router/app` | the **root-owned** daemon tree, its `.venv` the one `router:router` path. A rollout builds the release whole beside it and exchanges the two; its ownership is **read back** before anything root-owned is installed from it (basecradle-noc#777). The release's `.venv` is made by **`uv sync --locked`** as `router`, and the sync must land **before** the restart: the unit starts cache-less and `--no-sync`, so it neither rebuilds nor reaches the network — it runs exactly what the sync left (#280, #297). |
-| `deploy/bin/*` | **every** file reinstalled root-owned (`root:root`, `0755`) to `/opt/basecradle-router/bin/<name>` with every release (globbed, basecradle-noc#428), so a newly-added root-owned helper is never missed, and a rollout removes one that only the release stepping down ships — today `wake-runner`, `probe-ack` (#208), `reboot-if-required.sh` (#297), `stop-wake` (#386), `discard-wakes` (#570: the operator's discard of an agent's waiting wakes, through the daemon's control socket), `claude-stream-translate` (#481: `wake-runner` refuses every builder wake while it is missing), `fleet-writers` (#484: the writer map Vector cannot start without), `set-wake-bin` (#535: the NOC's one-field registry setter for sealing a BaseCradle Harness agent), and `router-admin` (the NOC calls the `app/` copy). **This is the path anything of ours that runs as root must live at**, so a root `ExecStart=` never depends on how the `app/` tree happens to be owned. `wake-runner` must be present and executable in the deployed tree, or the deploy fails. |
+| `deploy/bin/*` | **every** file reinstalled root-owned (`root:root`, `0755`) to `/opt/basecradle-router/bin/<name>` with every release (globbed, basecradle-noc#428), so a newly-added root-owned helper is never missed, and a rollout removes one that only the release stepping down ships — today `wake-runner`, `probe-ack` (#208), `reboot-if-required.sh` (#297), `stop-wake` (#386), `discard-wakes` (#570: the operator's discard of an agent's waiting wakes, through the daemon's control socket; `--dry-run` only reads them, #627), `claude-stream-translate` (#481: `wake-runner` refuses every builder wake while it is missing), `fleet-writers` (#484: the writer map Vector cannot start without), `set-wake-bin` (#535: the NOC's one-field registry setter for sealing a BaseCradle Harness agent), and `router-admin` (the NOC calls the `app/` copy). **This is the path anything of ours that runs as root must live at**, so a root `ExecStart=` never depends on how the `app/` tree happens to be owned. `wake-runner` must be present and executable in the deployed tree, or the deploy fails. |
 | `deploy/systemd/*.service` + `*.timer` | **all** unit files installed (globbed `0644`), so a newly-added unit is never missed; a rollout disables, stops and removes one that only the release stepping down ships. Enable **policy stays the router's**: the NOC arms every `*.timer` (`enable --now`) and keeps `basecradle-router.service` enabled, but **never enables `*.service` generically** — it cannot tell `recovery.service` (must be enabled) from `reboot.service` (must stay timer-triggered, though it carries `[Install]`). **The reboot timer is not here**: it is per host (next row). |
 | `deploy/hosts/<fqdn>/basecradle-router-reboot.timer` | the host's **own** reboot window (#334), installed `0644` to `/etc/systemd/system/` and armed (`enable --now`) like the shared timers. There is deliberately no shared copy: a host whose directory lacks it gets no reboot timer, never another box's window. |
 | `deploy/hosts/<fqdn>/vector.yaml` | that host's Vector config, installed to `/etc/vector/vector.yaml` by the switch when it changed. It goes in **before** the daemon restarts, so a new one must still read the lines the old daemon writes. |

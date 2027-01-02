@@ -10,6 +10,8 @@ the real pipeline; these pin how an operator reaches it:
   rule the command and the daemon share;
 - the command refuses a non-root caller, a missing or refused reason, and says when the
   daemon is unreachable, when nothing waited, and what it threw away;
+- ``--dry-run`` (#627) reads what waits, through an operation of its own that can never reach
+  the act, and an answer it cannot read is never a zero;
 - the socket lives in the unit's runtime directory, is ``0600``, replaces only a stale socket
   of its own, refuses a foreign file at its path, and is removed when the daemon stops.
 
@@ -64,10 +66,18 @@ class _Calls:
     def __init__(self, count: int = 2) -> None:
         self.count = count
         self.calls: list[tuple[str, str, str]] = []
+        self.reads: list[str] = []
 
     def __call__(self, agent: str, reason: str, by: str) -> dict[str, Any]:
         self.calls.append((agent, reason, by))
-        items = [
+        return {"agent": agent, "count": self.count, "queued": 0, "discarded": self._items()}
+
+    def waiting(self, agent: str) -> dict[str, Any]:
+        self.reads.append(agent)
+        return {"agent": agent, "count": self.count, "queued": 1, "waiting": self._items()}
+
+    def _items(self) -> list[dict[str, str]]:
+        return [
             {
                 "delivery": f"0192f3a4-5b6c-7d8e-9f01-00000000000{n}",
                 "source": "basecradle",
@@ -77,7 +87,12 @@ class _Calls:
             }
             for n in range(self.count)
         ]
-        return {"agent": agent, "count": self.count, "queued": 0, "discarded": items}
+
+
+def _acts() -> tuple[Any, Any]:
+    """Both operations of a daemon no test asks about."""
+    calls = _Calls()
+    return calls, calls.waiting
 
 
 def _exchange(raw: bytes, *, uid: int | None = 0, act: _Calls | None = None) -> dict:
@@ -90,6 +105,7 @@ def _exchange(raw: bytes, *, uid: int | None = 0, act: _Calls | None = None) -> 
 
         class _Server:
             discard = staticmethod(act)
+            waiting = staticmethod(act.waiting)
 
             @staticmethod
             def peer_uid(_sock: socket.socket) -> int | None:
@@ -105,7 +121,7 @@ def _line(request: dict) -> bytes:
     return json.dumps(request).encode() + b"\n"
 
 
-# --- the socket's one operation ------------------------------------------------------------
+# --- the socket's two operations -----------------------------------------------------------
 
 
 def test_root_is_served_and_the_act_gets_exactly_the_request() -> None:
@@ -123,7 +139,7 @@ def test_any_peer_but_root_is_refused_and_nothing_is_discarded(
     act = _Calls()
     with caplog.at_level(logging.WARNING, logger="basecradle_router.control"):
         answer = _exchange(_line(REQUEST), uid=uid, act=act)
-    assert answer == {"error": "only root may discard", "ok": False}
+    assert answer == {"error": "only root may discard or read what waits", "ok": False}
     assert act.calls == []
     assert any("event=control_refused" in r.getMessage() for r in caplog.records)
 
@@ -133,8 +149,12 @@ def test_any_peer_but_root_is_refused_and_nothing_is_discarded(
     [
         (b"not json\n", "a request is one JSON object on one line"),
         (b"[1, 2]\n", "a request is one JSON object on one line"),
-        (_line({**REQUEST, "op": "stop"}), "the one operation is discard"),
+        (_line({**REQUEST, "op": "stop"}), "the operations are discard and waiting"),
+        (_line({**REQUEST, "op": ["discard"]}), "the operations are discard and waiting"),
         (_line({**REQUEST, "extra": 1}), "unknown keys: extra"),
+        (_line({**REQUEST, "op": "waiting"}), "unknown keys: by,reason"),
+        (_line({"op": "waiting", "agent": "../root"}), "agent is not an account name"),
+        (_line({"op": "waiting"}), "agent is not an account name"),
         (_line({**REQUEST, "agent": "../root"}), "agent is not an account name"),
         (_line({**REQUEST, "by": "John Doe"}), "by is not an account name"),
         (_line({**REQUEST, "reason": ""}), "a discard needs a reason"),
@@ -147,7 +167,40 @@ def test_a_request_that_is_not_one_is_refused_naming_why(raw: bytes, error: str)
     act = _Calls()
     answer = _exchange(raw, act=act)
     assert answer["ok"] is False and answer["error"].startswith(error)
-    assert act.calls == []
+    assert act.calls == [] and act.reads == []
+
+
+READ = {"op": "waiting", "agent": "nova"}
+
+
+def test_a_read_is_served_to_root_and_never_reaches_the_act(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    act = _Calls()
+    with caplog.at_level(logging.DEBUG):
+        answer = _exchange(_line(READ), act=act)
+    assert answer["ok"] is True and (answer["count"], answer["queued"]) == (2, 1)
+    assert act.reads == ["nova"] and act.calls == []
+    assert caplog.records == []  # a read is not an act: no line
+
+
+@pytest.mark.parametrize("uid", [999, 1000, None])
+def test_a_read_by_any_peer_but_root_is_refused(uid: int | None) -> None:
+    act = _Calls()
+    answer = _exchange(_line(READ), uid=uid, act=act)
+    assert answer == {"error": "only root may discard or read what waits", "ok": False}
+    assert act.reads == [] and act.calls == []
+
+
+def test_a_defect_in_the_read_is_an_answer_that_says_so() -> None:
+    act = _Calls()
+
+    def broken(_agent: str) -> dict:
+        raise RuntimeError("boom")
+
+    act.waiting = broken  # type: ignore[method-assign]
+    answer = _exchange(_line(READ), act=act)
+    assert answer == {"error": "the daemon could not read what waits: boom", "ok": False}
 
 
 def test_a_defect_in_the_act_is_an_answer_never_a_dead_daemon() -> None:
@@ -218,7 +271,9 @@ def test_the_command_spells_the_daemons_constants_exactly() -> None:
 
 
 def test_parse_request_trims_the_reason_it_accepts() -> None:
-    assert parse_request(_line({**REQUEST, "reason": "  flush  "})) == ("nova", "flush", "john")
+    assert parse_request(_line({**REQUEST, "reason": "  flush  "})) == control.Request(
+        "discard", "nova", "flush", "john"
+    )
 
 
 # --- the socket's life ---------------------------------------------------------------------
@@ -237,7 +292,7 @@ def test_the_socket_is_0600_serves_and_is_removed_when_the_daemon_stops(
 ) -> None:
     monkeypatch.chdir(tmp_path)
     act = _Calls(count=1)
-    sock = ControlSocket("control.sock", act, peer_uid=lambda _s: 0)
+    sock = ControlSocket("control.sock", act, act.waiting, peer_uid=lambda _s: 0)
     assert sock.start() is True
     try:
         mode = os.stat("control.sock").st_mode
@@ -256,7 +311,7 @@ def test_a_stale_socket_of_its_own_is_replaced(
     stale = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     stale.bind("control.sock")
     stale.close()  # a killed daemon's socket: the file stays, nothing listens
-    sock = ControlSocket("control.sock", _Calls(), peer_uid=lambda _s: 0)
+    sock = ControlSocket("control.sock", *_acts(), peer_uid=lambda _s: 0)
     assert sock.start() is True
     try:
         assert _ask("control.sock")["ok"] is True
@@ -269,7 +324,7 @@ def test_a_foreign_file_at_its_path_is_left_alone_and_the_daemon_runs_on(
 ) -> None:
     monkeypatch.chdir(tmp_path)
     (tmp_path / "control.sock").write_text("not ours\n")
-    sock = ControlSocket("control.sock", _Calls(), peer_uid=lambda _s: 0)
+    sock = ControlSocket("control.sock", *_acts(), peer_uid=lambda _s: 0)
     with caplog.at_level(logging.WARNING, logger="basecradle_router.control"):
         assert sock.start() is False
     sock.stop()  # stopping a socket that never started is a no-op
@@ -280,7 +335,7 @@ def test_a_foreign_file_at_its_path_is_left_alone_and_the_daemon_runs_on(
 def test_a_missing_runtime_directory_is_one_warning_never_a_failed_start(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    sock = ControlSocket(str(tmp_path / "absent" / "c.sock"), _Calls())
+    sock = ControlSocket(str(tmp_path / "absent" / "c.sock"), *_acts())
     with caplog.at_level(logging.WARNING, logger="basecradle_router.control"):
         assert sock.start() is False
     assert len(caplog.records) == 1
@@ -296,14 +351,14 @@ def test_a_socket_it_bound_and_could_not_secure_is_closed_and_removed(
         raise PermissionError("chmod refused")
 
     monkeypatch.setattr(control.os, "chmod", refuse)
-    sock = ControlSocket("control.sock", _Calls(), peer_uid=lambda _s: 0)
+    sock = ControlSocket("control.sock", *_acts(), peer_uid=lambda _s: 0)
     with caplog.at_level(logging.WARNING, logger="basecradle_router.control"):
         assert sock.start() is False
     assert "event=control_socket_unavailable" in caplog.text
     assert not os.path.lexists("control.sock")
     monkeypatch.undo()
     monkeypatch.chdir(tmp_path)
-    again = ControlSocket("control.sock", _Calls(), peer_uid=lambda _s: 0)
+    again = ControlSocket("control.sock", *_acts(), peer_uid=lambda _s: 0)
     assert again.start()
     again.stop()
 
@@ -347,6 +402,7 @@ def test_the_server_answers_with_the_pipelines_report_and_the_queue_behind() -> 
         "queued": 0,
         "discarded": [],
     }
+    assert server._waiting("nova") == {"agent": "nova", "count": 0, "queued": 0, "waiting": []}
 
 
 def test_create_app_opens_the_socket_the_env_names(tmp_path: Path) -> None:
@@ -369,7 +425,7 @@ def daemon(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(discard_wakes.os, "geteuid", lambda: 0)
     monkeypatch.setenv("SUDO_USER", "john")
     act = _Calls()
-    sock = ControlSocket("control.sock", act, peer_uid=lambda _s: 0)
+    sock = ControlSocket("control.sock", act, act.waiting, peer_uid=lambda _s: 0)
     assert sock.start()
     yield act
     sock.stop()
@@ -446,7 +502,7 @@ def test_a_daemon_refusal_is_69_naming_its_reason(
 ) -> None:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(discard_wakes.os, "geteuid", lambda: 0)
-    sock = ControlSocket("control.sock", _Calls(), peer_uid=lambda _s: 1000)
+    sock = ControlSocket("control.sock", *_acts(), peer_uid=lambda _s: 1000)
     assert sock.start()
     try:
         assert _run("--agent", "nova", "--reason", "flush") == 69
@@ -528,3 +584,116 @@ def test_a_daemon_that_never_answers_is_75_once_the_wait_runs_out(
         thread.join(timeout=5)
         listener.close()
     assert "no answer:" in capsys.readouterr().err
+
+
+# --- the read: --dry-run (#627) ------------------------------------------------------------
+
+
+def _answering(answer: dict[str, Any]) -> tuple[Any, Any]:
+    """A daemon whose read answers ``answer``, and whose act must never be called."""
+
+    def act(*_args: str) -> dict[str, Any]:
+        raise AssertionError("a read reached the act")
+
+    return act, lambda _agent: answer
+
+
+def test_a_dry_run_prints_what_waits_and_discards_nothing(
+    daemon: _Calls, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert _run("--agent", "nova", "--dry-run") == 0
+    assert daemon.reads == ["nova"] and daemon.calls == []
+    stream = "stream=0192aaaa-bbbb-7ccc-8ddd-eeeeffff0001 waiting=pause attempt=1/4"
+    assert capsys.readouterr().out.splitlines() == [
+        f"waiting delivery=0192f3a4-5b6c-7d8e-9f01-000000000000 source=basecradle {stream}",
+        f"waiting delivery=0192f3a4-5b6c-7d8e-9f01-000000000001 source=basecradle {stream}",
+        "discard-wakes: agent=nova count=2 queued=1 dry_run=true",
+    ]
+
+
+def test_a_dry_run_that_finds_nothing_says_so_and_exits_3(
+    daemon: _Calls, capsys: pytest.CaptureFixture[str]
+) -> None:
+    daemon.count = 0
+    assert _run("--agent", "nova", "--dry-run") == 3
+    out = capsys.readouterr().out
+    assert out == "discard-wakes: agent=nova count=0 queued=1 dry_run=true (nothing is waiting)\n"
+
+
+def test_a_dry_run_with_a_reason_is_still_a_dry_run(daemon: _Calls) -> None:
+    assert _run("--agent", "nova", "--reason", "flush after the roll", "--dry-run") == 0
+    assert daemon.reads == ["nova"] and daemon.calls == []
+    with pytest.raises(SystemExit) as exit_:  # and it catches the reason a discard would refuse
+        _run("--agent", "nova", "--reason", "done by=root", "--dry-run")
+    assert exit_.value.code == 2
+
+
+def test_a_dry_run_refuses_anyone_but_root(daemon: _Calls, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(discard_wakes.os, "geteuid", lambda: 1000)
+    assert _run("--agent", "nova", "--dry-run") == 77
+    assert daemon.reads == []
+
+
+ITEM = dict.fromkeys(("delivery", "source", "stream", "waiting", "attempt"), "x")
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {},
+        {"count": 0, "queued": 0},
+        {"count": 0, "waiting": []},
+        {"queued": 0, "waiting": []},
+        {"count": 0, "queued": 0, "waiting": [ITEM]},
+        {"count": 1, "queued": 0, "waiting": []},
+        {"count": 1, "queued": 0, "waiting": ["x"]},
+        {"count": 1, "queued": 0, "waiting": [{"delivery": "x"}]},
+        {"count": False, "queued": 0, "waiting": []},
+        {"count": 0, "queued": "0", "waiting": []},
+        {"count": 0, "queued": -1, "waiting": []},
+    ],
+)
+def test_an_answer_that_does_not_add_up_is_75_and_never_a_count(
+    answer: dict[str, Any],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(discard_wakes.os, "geteuid", lambda: 0)
+    sock = ControlSocket("control.sock", *_answering(answer), peer_uid=lambda _s: 0)
+    assert sock.start()
+    try:
+        assert _run("--agent", "nova", "--dry-run") == 75
+    finally:
+        sock.stop()
+    out, err = capsys.readouterr()
+    assert out == "" and "what is waiting for nova is not known" in err
+
+
+def test_a_dry_run_that_cannot_be_read_prints_no_count(
+    daemon: _Calls, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(discard_wakes, "MAX_ANSWER", 16)  # an answer cut short
+    assert _run("--agent", "nova", "--dry-run") == 75
+    monkeypatch.undo()
+    monkeypatch.setattr(discard_wakes.os, "geteuid", lambda: 0)
+    # monkeypatch.undo() also left tmp_path, so nothing listens at the relative path now.
+    assert _run("--agent", "nova", "--dry-run") == 69
+    out, err = capsys.readouterr()
+    assert out == "" and err.count("what is waiting for nova is not known") == 2
+
+
+def test_a_daemon_that_refuses_the_read_is_69_and_prints_no_count(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(discard_wakes.os, "geteuid", lambda: 0)
+    sock = ControlSocket("control.sock", *_acts(), peer_uid=lambda _s: 1000)
+    assert sock.start()
+    try:
+        assert _run("--agent", "nova", "--dry-run") == 69
+    finally:
+        sock.stop()
+    out, err = capsys.readouterr()
+    assert out == "" and "refused: only root may discard or read what waits" in err

@@ -1,10 +1,12 @@
 #!/usr/bin/python3 -I
-"""discard-wakes — throw away the wakes waiting for one agent, deliberately, once, logged.
+"""discard-wakes — throw away the wakes waiting for one agent, deliberately, once, logged;
+or, with --dry-run, only say what is waiting.
 
 Installed ROOT-OWNED at /opt/basecradle-router/bin/discard-wakes (root:root, 0755) by the
 NOC's deploy, like every `deploy/bin/*` helper, and run AS ROOT, beside `stop-wake`:
 
     sudo /opt/basecradle-router/bin/discard-wakes --agent <slug> --reason "<why>"
+    sudo /opt/basecradle-router/bin/discard-wakes --agent <slug> --dry-run
 
 WHY IT EXISTS (basecradle-router#570). `@origin` ruled on 2026-12-02: "Pause is a state.
 Jobs wait. Nothing is lost." and "Discard is an action. Someone deliberately throws work
@@ -14,6 +16,16 @@ how an operator throws those waiting wakes away instead: every one waiting for t
 paused and scheduled alike, once. It is not a state: a wake that arrives a second later
 waits like any other. It replaces the use of a hand-written lock to flush a backlog
 (2026-07-17), which a lock no longer does.
+
+THE READ, --dry-run (basecradle-router#627). It answers "what is waiting for this agent?", so
+nobody lifts a hold, or discards, blind. It prints what a discard would take at that moment:
+one line per waiting delivery, then the count waiting and the count queued behind a running
+wake. It never discards, moves, marks or runs a wake: what waited before it waits after it,
+and runs as it would have. The daemon logs nothing for it, and it needs no reason; one given
+beside it is checked as a discard's is, and not sent. It asks the daemon a question of its
+own (`waiting`, never a flag on `discard`), so no daemon can answer it by discarding. It is a
+moment's answer: a wake can arrive, or come due, a second later. An agent the router does not
+serve has nothing waiting here, and reads so.
 
 WHAT IT DOES NOT DO. It never stops a running wake; that is `stop-wake`, and the two stay
 two. A delivery queued behind a running wake has not met a lock yet, so it is not waiting
@@ -26,15 +38,15 @@ state file, so only the daemon can throw them away. This asks it, over the Unix 
 daemon serves in its runtime directory (`basecradle_router.control`): one JSON line in, one
 JSON line out. The daemon serves the request only when the kernel says the peer is root.
 
-WHAT IS LOGGED, by the daemon under `basecradle-router`: one `event=delivery_decision …
+WHAT A DISCARD LOGS, by the daemon under `basecradle-router`: one `event=delivery_decision …
 decision=discarded` line per delivery, naming the agent, the delivery, the issue or timeline
 it was for (`stream=`), how it was waiting, the reason and who gave it; then one
 `event=wakes_discarded` summary with the count, `count=0` when nothing waited. This prints
 the same summary and one line per delivery, so the operator reads what the journal holds.
 
-THE REASON is required, and it is one printable line of at most 200 characters: no newline,
-tab or other control character, and no `=`. The daemon renders it the fleet's one way on its
-lines, so it can neither break a line nor forge a field. A reason refused here is refused
+THE REASON is required for a discard, and it is one printable line of at most 200 characters:
+no newline, tab or other control character, and no `=`. The daemon renders it the fleet's one
+way on its lines, so it can neither break a line nor forge a field. A reason refused here is refused
 with why, and so is one the daemon refuses; nothing is discarded either way.
 
 WHO DISCARDED is `SUDO_USER` — asserted by sudo, not by the caller — or the account running
@@ -53,6 +65,17 @@ EXIT CODES
                       journal before running it again
     77  not root      EX_NOPERM
     2   usage         (argparse): a missing or refused --agent or --reason
+
+With --dry-run the codes are the same, and only 0 and 3 are answers:
+
+    0   waiting       at least one wake is waiting for the agent
+    3   none          no wake is waiting for the agent (the summary says count=0)
+    69  unavailable   the daemon could not be reached, or refused the request
+    75  unreadable    no answer came back whole, or it was not one this can read
+    77, 2             as above
+
+Any other code than 0 or 3 says nothing about what waits: no count is printed, and it is never
+to be read as zero. Nothing was changed, so it is always safe to ask again.
 """
 
 from __future__ import annotations
@@ -78,6 +101,7 @@ TIMEOUT = 30.0
 MAX_ANSWER = 4 * 1024 * 1024
 
 EXIT_DISCARDED = 0
+EXIT_WAITING = 0
 EXIT_NOTHING = 3
 EXIT_UNAVAILABLE = 69
 EXIT_UNKNOWN = 75
@@ -86,6 +110,10 @@ EXIT_NOT_ROOT = 77
 
 class AnswerLost(OSError):
     """The request was sent, and its answer did not come back whole: the outcome is unknown."""
+
+
+class Refused(Exception):
+    """The daemon answered that it did not do it, and why."""
 
 
 def check_reason(reason: str) -> str:
@@ -153,29 +181,92 @@ def ask(path: str, request: dict) -> dict:
     return answer
 
 
+def read_waiting(path: str, agent: str) -> tuple[list[dict], int]:
+    """What waits for ``agent``: one entry per delivery, and the count queued behind its wake.
+
+    A read, so an answer that does not add up is no answer (:class:`AnswerLost`), never a zero.
+    Raises :class:`Refused` when the daemon refused, and what :func:`ask` raises.
+    """
+    answer = ask(path, {"op": "waiting", "agent": agent})
+    if answer.get("ok") is not True:
+        raise Refused(answer.get("error", "no reason given"))
+    items, count, queued = (answer.get(key) for key in ("waiting", "count", "queued"))
+    if (
+        not isinstance(items, list)
+        or not all(isinstance(item, dict) and set(_ITEM_KEYS) <= set(item) for item in items)
+        or type(count) is not int
+        or count != len(items)
+        or type(queued) is not int
+        or queued < 0
+    ):
+        raise AnswerLost("the daemon's answer does not say what is waiting")
+    return items, queued
+
+
+def _dry_run(path: str, agent: str) -> int:
+    """``--dry-run``: print what a discard would take, and change nothing."""
+    unread = f"what is waiting for {agent} is not known; nothing was changed"
+    try:
+        items, queued = read_waiting(path, agent)
+    except AnswerLost as exc:
+        print(f"discard-wakes: the answer could not be read: {exc}; {unread}", file=sys.stderr)
+        return EXIT_UNKNOWN
+    except Refused as exc:
+        print(f"discard-wakes: the router daemon refused: {exc}; {unread}", file=sys.stderr)
+        return EXIT_UNAVAILABLE
+    except OSError as exc:
+        print(
+            f"discard-wakes: could not reach the router daemon at {path}: {exc}; {unread}",
+            file=sys.stderr,
+        )
+        return EXIT_UNAVAILABLE
+    for item in items:
+        print(_line("waiting", item))
+    print(
+        f"discard-wakes: agent={agent} count={len(items)} queued={queued} dry_run=true"
+        + ("" if items else " (nothing is waiting)")
+    )
+    return EXIT_WAITING if items else EXIT_NOTHING
+
+
+def _line(head: str, item: dict) -> str:
+    """One delivery's line, discarded or only waiting."""
+    return " ".join([head, *(f"{key}={item.get(key, '?')}" for key in _ITEM_KEYS)])
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="discard-wakes",
-        description="Throw away every wake waiting for one agent, once (an operator's act).",
+        description="Throw away every wake waiting for one agent, once (an operator's act), "
+        "or with --dry-run only say what is waiting.",
     )
     parser.add_argument("--agent", required=True, help="the agent's OS-user slug")
     parser.add_argument(
         "--reason",
-        required=True,
-        help=f"why, as one printable line of at most {MAX_REASON} characters (required)",
+        help=f"why, as one printable line of at most {MAX_REASON} characters "
+        "(required, except with --dry-run)",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="only say what is waiting; discard, change and log nothing",
     )
     parser.add_argument("--socket", default=CONTROL_SOCKET, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     if not _SLUG.match(args.agent):
         parser.error(f"--agent is not an agent slug: {args.agent!r}")
+    if args.reason is None and not args.dry_run:
+        parser.error("the following arguments are required: --reason")
     try:
-        reason = check_reason(args.reason)
+        reason = None if args.reason is None else check_reason(args.reason)
     except ValueError as exc:
         parser.error(f"--reason refused: {exc}")
 
     if os.geteuid() != 0:
         print("discard-wakes: must run as root (sudo)", file=sys.stderr)
         return EXIT_NOT_ROOT
+    if args.dry_run:
+        return _dry_run(args.socket, args.agent)
 
     request = {"op": "discard", "agent": args.agent, "reason": reason, "by": _operator()}
     try:
@@ -208,12 +299,7 @@ def main(argv: list[str] | None = None) -> int:
     items = discarded if isinstance(discarded, list) else []
     for item in items:
         if isinstance(item, dict):
-            print(
-                "discarded delivery={delivery} source={source} stream={stream} "
-                "waiting={waiting} attempt={attempt}".format(
-                    **{key: item.get(key, "?") for key in _ITEM_KEYS}
-                )
-            )
+            print(_line("discarded", item))
     count = answer.get("count", len(items))
     print(
         f"discard-wakes: agent={args.agent} count={count} queued={answer.get('queued', 0)} "

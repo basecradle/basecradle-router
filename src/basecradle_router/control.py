@@ -1,4 +1,5 @@
-"""The operator's one way into the running daemon: discard the wakes waiting for an agent (#570).
+"""The operator's one way into the running daemon: the wakes waiting for an agent, discarded
+(#570) or only read (#627).
 
 **Why a socket.** ``@origin`` ruled (2026-12-02): "Discard is an action. Someone deliberately
 throws work away, once, and it is logged." The deliveries waiting for an agent, paused at a
@@ -15,11 +16,17 @@ every agent out; the uid check keeps out the ``router`` account itself, which ow
 directory, so the account that dispatches every wake cannot also throw them away, the same
 line ``stop-wake`` draws. A platform with no ``SO_PEERCRED`` serves no one.
 
-**One operation, one line in, one line out.** A request is one JSON object on one line,
-``{"op": "discard", "agent": "<slug>", "reason": "<why>", "by": "<who>"}``, at most
-:data:`MAX_REQUEST` bytes, within :data:`TIMEOUT` seconds; the answer is one JSON object on one
-line, and the connection closes. Anything else is answered ``{"ok": false, "error": ...}``,
-naming what was wrong, and changes nothing.
+**Two operations, one line in, one line out.** A request is one JSON object on one line, at most
+:data:`MAX_REQUEST` bytes, within :data:`TIMEOUT` seconds:
+
+- ``{"op": "discard", "agent": "<slug>", "reason": "<why>", "by": "<who>"}`` throws away what
+  waits for the agent, once, logged.
+- ``{"op": "waiting", "agent": "<slug>"}`` answers with what a discard would take, and changes
+  and logs nothing. It is an operation of its own, never a flag on the act: a daemon too old to
+  know it refuses it, and can never answer the question by discarding.
+
+The answer is one JSON object on one line, and the connection closes. Anything else is answered
+``{"ok": false, "error": ...}``, naming what was wrong, and changes nothing.
 
 **What is logged is checked first.** The reason is an operator's free text bound for a log
 line, so it is held to :func:`check_reason`: one line of printable characters, at most
@@ -47,6 +54,7 @@ import stat
 import struct
 import threading
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 
 from basecradle_router.logfmt import log_fields
@@ -71,6 +79,8 @@ _SLUG = re.compile(r"\A[a-z_][a-z0-9_-]{0,63}\Z")
 
 #: Answers one discard: ``(agent, reason, by)`` → the JSON-ready answer.
 Discard = Callable[[str, str, str], dict[str, Any]]
+#: Answers one read of what waits: ``agent`` → the JSON-ready answer.
+Waiting = Callable[[str], dict[str, Any]]
 #: The peer's uid as the kernel reports it, or ``None`` when it cannot say.
 PeerUid = Callable[[socket.socket], int | None]
 
@@ -119,22 +129,42 @@ def kernel_peer_uid(sock: socket.socket) -> int | None:
     return uid
 
 
-def parse_request(raw: bytes) -> tuple[str, str, str]:
-    """``(agent, reason, by)`` from one request line; raises :class:`ValueError` saying why not."""
+#: Each operation, and every key its request may carry.
+_OPERATIONS = {
+    "discard": frozenset({"op", "agent", "reason", "by"}),
+    "waiting": frozenset({"op", "agent"}),
+}
+
+
+@dataclass(frozen=True, slots=True)
+class Request:
+    """One checked request. ``reason`` and ``by`` are a discard's, empty on a read."""
+
+    op: str
+    agent: str
+    reason: str = ""
+    by: str = ""
+
+
+def parse_request(raw: bytes) -> Request:
+    """The request on one line; raises :class:`ValueError` saying why it is not one."""
     try:
         request = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, ValueError) as exc:
         raise ValueError("a request is one JSON object on one line") from exc
     if not isinstance(request, dict):
         raise ValueError("a request is one JSON object on one line")
-    if request.get("op") != "discard":
-        raise ValueError("the one operation is discard")
-    unknown = set(request) - {"op", "agent", "reason", "by"}
+    op = request.get("op")
+    if not isinstance(op, str) or op not in _OPERATIONS:
+        raise ValueError("the operations are discard and waiting")
+    unknown = set(request) - _OPERATIONS[op]
     if unknown:
         raise ValueError(f"unknown keys: {','.join(sorted(unknown))}")
     agent = check_slug(request.get("agent"), "agent")
+    if op == "waiting":
+        return Request(op, agent)
     by = check_slug(request.get("by"), "by")
-    return agent, check_reason(request.get("reason")), by
+    return Request(op, agent, check_reason(request.get("reason")), by)
 
 
 class _Handler(socketserver.BaseRequestHandler):
@@ -146,19 +176,22 @@ class _Handler(socketserver.BaseRequestHandler):
         uid = self.server.peer_uid(sock)
         if uid != 0:
             logger.warning("event=control_refused %s", log_fields(reason="not_root", uid=uid))
-            self._answer({"ok": False, "error": "only root may discard"})
+            self._answer({"ok": False, "error": "only root may discard or read what waits"})
             return
         try:
-            raw = _read_line(sock)
-            agent, reason, by = parse_request(raw)
+            request = parse_request(_read_line(sock))
         except (OSError, ValueError) as exc:
             self._answer({"ok": False, "error": str(exc)})
             return
         try:
-            answer = self.server.discard(agent, reason, by)
+            if request.op == "waiting":
+                answer = self.server.waiting(request.agent)
+            else:
+                answer = self.server.discard(request.agent, request.reason, request.by)
         except Exception as exc:  # noqa: BLE001 — a defect is an answer, never a dead daemon
-            logger.exception("event=control_failed %s", log_fields(agent=agent))
-            self._answer({"ok": False, "error": f"the daemon could not discard: {exc}"})
+            logger.exception("event=control_failed %s", log_fields(agent=request.agent))
+            failed = "read what waits" if request.op == "waiting" else "discard"
+            self._answer({"ok": False, "error": f"the daemon could not {failed}: {exc}"})
             return
         self._answer({"ok": True, **answer})
 
@@ -183,8 +216,9 @@ def _read_line(sock: socket.socket) -> bytes:
 
 
 class _Server(socketserver.UnixStreamServer):
-    def __init__(self, path: str, discard: Discard, peer_uid: PeerUid) -> None:
+    def __init__(self, path: str, discard: Discard, waiting: Waiting, peer_uid: PeerUid) -> None:
         self.discard = discard
+        self.waiting = waiting
         self.peer_uid = peer_uid
         super().__init__(path, _Handler)
 
@@ -192,9 +226,17 @@ class _Server(socketserver.UnixStreamServer):
 class ControlSocket:
     """The daemon's end of ``discard-wakes``: serves one request at a time, on its own thread."""
 
-    def __init__(self, path: str, discard: Discard, *, peer_uid: PeerUid = kernel_peer_uid) -> None:
+    def __init__(
+        self,
+        path: str,
+        discard: Discard,
+        waiting: Waiting,
+        *,
+        peer_uid: PeerUid = kernel_peer_uid,
+    ) -> None:
         self.path = path
         self._discard = discard
+        self._waiting = waiting
         self._peer_uid = peer_uid
         self._server: _Server | None = None
         self._thread: threading.Thread | None = None
@@ -205,7 +247,7 @@ class ControlSocket:
         server: _Server | None = None
         try:
             self._clear_stale()
-            server = _Server(self.path, self._discard, self._peer_uid)
+            server = _Server(self.path, self._discard, self._waiting, self._peer_uid)
             os.chmod(self.path, 0o600)
             self._inode = os.stat(self.path).st_ino
         except (OSError, ValueError) as exc:
