@@ -743,6 +743,85 @@ def test_discard_throws_away_what_waits_and_nothing_else() -> None:
     assert rig.timers.live == [10.0]  # jt's poll; every one of nova's timers is cancelled
 
 
+def test_a_read_says_what_a_discard_would_take_and_changes_nothing(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    # #627: the same deliveries, the timers, the file and every wake left as they were.
+    path = tmp_path / "wake-retries.json"
+    rig = _Rig(_Waker(_tempfail()), path=str(path))
+    retry = _event(timeline=TIMELINES[9])
+    rig.deliver(retry)
+    paused = _paused(rig, 2)
+    rig.retries.pause(JT, _event(timeline=TIMELINES[8]), WakeAttempt(1, 4))  # another agent's
+
+    def state() -> tuple:
+        return rig.retries.waiting(), rig.retries.paused(), rig.timers.live, path.read_bytes()
+
+    before = state()
+    caplog.clear()
+    with caplog.at_level(logging.DEBUG):
+        reports = [rig.pipeline.waiting("nova") for _ in range(2)]
+    assert caplog.records == []
+    assert state() == before
+    assert reports[0] == reports[1]
+    assert {(w.event.delivery_id, w.paused, str(w.attempt)) for w in reports[0].waiting} == {
+        (retry.delivery_id, False, "2/4"),
+        *((event.delivery_id, True, "1/4") for event in paused),
+    }
+
+    rig.lock.held = False  # and what waited runs at release, as it would have
+    ran = [*rig.released(60.0), *rig.released(10.0)]  # the retry's timer, then the lock's poll
+    assert [_wake_stage(result) for result in ran] == [(Stage.WAKE, Outcome.OK)] * 3
+    assert rig.pipeline.waiting("nova").waiting == ()
+
+
+def test_a_read_and_a_discard_name_the_same_deliveries() -> None:
+    rig = _Rig(_Waker(_tempfail()))
+    rig.deliver(_event(timeline=TIMELINES[9]))
+    _paused(rig, 2)
+    read = rig.pipeline.waiting("nova")
+    thrown = rig.pipeline.discard("nova", reason="flush after the roll", by="john")
+    assert read.waiting == thrown.discarded
+    assert rig.pipeline.waiting("nova").waiting == ()
+
+
+def test_a_read_never_counts_a_running_wake_as_waiting() -> None:
+    rig = _Rig(_Waker())
+    [event] = _paused(rig, 1)
+    rig.retries.start(lambda _agent, _event: None)  # the queue holds it, unstarted
+    rig.timers.fire_next()
+    [item] = rig.pipeline.waiting("nova", queued=lambda _a: [event]).waiting
+    assert item.queued is True
+    rig.retries.begin(NOVA.harness_key, event)
+    assert rig.pipeline.waiting("nova").waiting == ()
+
+
+def test_a_read_counts_a_waiting_delivery_in_the_queue_once() -> None:
+    # One that pauses between the two reads is in both, and is waiting, never queued too.
+    rig = _Rig(_Waker())
+    event, behind = _event(), _event(timeline=TIMELINES[5])
+
+    def queued(_agent: str) -> list[Event]:
+        rig.retries.pause(NOVA, event, WakeAttempt(1, 4))  # it paused just after this read
+        return [event, behind]
+
+    report = rig.pipeline.waiting("nova", queued=queued)
+    assert [item.event for item in report.waiting] == [event]
+    assert report.queued == 1
+
+
+def test_a_read_after_a_discard_never_counts_what_was_thrown_away() -> None:
+    # Discarded in the queue, behind a running wake: it stays there until its turn ends it.
+    rig = _Rig(_Waker())
+    [event] = _paused(rig, 1)
+    rig.retries.start(lambda _agent, _event: None)
+    rig.timers.fire_next()
+    behind = _event(timeline=TIMELINES[5])
+    rig.pipeline.discard("nova", reason="flush after the roll", by="john")
+    report = rig.pipeline.waiting("nova", queued=lambda _a: [event, behind])
+    assert (report.waiting, report.queued) == ((), 1)
+
+
 def test_discard_never_takes_a_running_wake() -> None:
     timers = _Timers()
     schedule = RetrySchedule(arm=timers, now=lambda: START)

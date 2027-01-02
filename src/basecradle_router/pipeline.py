@@ -123,7 +123,7 @@ from basecradle_router.handling import HandlingStore
 from basecradle_router.logfmt import active_synthetic_origin, log_fields, paint
 from basecradle_router.models import Agent, Event
 from basecradle_router.resolve import resolve_agent
-from basecradle_router.retry import Discarded, Dispatch, RetrySchedule, Scheduled
+from basecradle_router.retry import Dispatch, RetrySchedule, Scheduled, WaitingDelivery
 from basecradle_router.routes import (
     UNROUTED,
     DeliveryDecision,
@@ -282,9 +282,18 @@ class DiscardReport:
     """What one discard threw away, and what it left queued behind a running wake."""
 
     agent: str
-    discarded: tuple[Discarded, ...]
+    discarded: tuple[WaitingDelivery, ...]
     #: Deliveries in the agent's queue behind its running wake: not waiting on anything yet,
     #: so not discarded. Each pauses the moment it meets a held lock.
+    queued: int
+
+
+@dataclass(frozen=True, slots=True)
+class WaitingReport:
+    """What :meth:`Pipeline.waiting` read: the facts a :class:`DiscardReport` carries."""
+
+    agent: str
+    waiting: tuple[WaitingDelivery, ...]
     queued: int
 
 
@@ -943,6 +952,23 @@ class Pipeline:
             log_fields(agent=agent_key, count=len(thrown), queued=behind, **why),
         )
         return DiscardReport(agent=agent_key, discarded=tuple(thrown), queued=behind)
+
+    def waiting(
+        self, agent_key: str, *, queued: Callable[[str], list[Event]] | None = None
+    ) -> WaitingReport:
+        """What waits for ``agent_key``, discarding nothing (#627): what :meth:`discard` would take.
+
+        A read, so it changes nothing and logs nothing. ``queued`` is read before the
+        schedule: a delivery that leaves the queue and pauses between the two reads is then
+        in both, and counted once as waiting, never missed by both. One a discard already
+        threw away can sit in the queue until its turn ends it unrun: it is in neither count.
+        """
+        agent_key = check_slug(agent_key, "agent")
+        in_queue = [] if queued is None else queued(agent_key)
+        waiting = self.retries.waiting_for(agent_key)
+        known = [item.event for item in waiting] + self.retries.thrown_in_queue(agent_key)
+        behind = sum(1 for event in in_queue if not any(event is k for k in known))
+        return WaitingReport(agent=agent_key, waiting=tuple(waiting), queued=behind)
 
     def _log_resumed(
         self, who: dict[str, object], attempt: WakeAttempt, paused_at: datetime

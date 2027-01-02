@@ -212,13 +212,14 @@ class Dispatch:
 
 
 @dataclass(frozen=True, slots=True)
-class Discarded:
-    """One delivery a discard threw away: what it was, and what it was waiting as."""
+class WaitingDelivery:
+    """One delivery that waits, or that a discard threw away: what it is, and waiting as what."""
 
     event: Event
     attempt: WakeAttempt
     paused: bool
-    #: It had been submitted to the agent's queue, and its tombstone ends it there.
+    #: Its time came and it was submitted to the agent's queue, where it has not started yet.
+    #: A discard leaves it a tombstone, which ends it there.
     queued: bool
 
 
@@ -389,7 +390,36 @@ class RetrySchedule:
         )
         return paused_at
 
-    def discard(self, agent_key: str) -> list[Discarded]:
+    def waiting_for(self, agent_key: str) -> list[WaitingDelivery]:
+        """Every delivery waiting for ``agent_key``: exactly what :meth:`discard` would take.
+
+        A read: nothing is armed, cancelled, marked or written.
+        """
+        with self._lock:
+            return [self._as_waiting(w) for w in self._waiting_locked(agent_key).values()]
+
+    def thrown_in_queue(self, agent_key: str) -> list[Event]:
+        """The deliveries a discard took that are still in the agent's queue, to end unrun there."""
+        with self._lock:
+            return [event for key, event in self._discarded.items() if key[0] == agent_key]
+
+    def _waiting_locked(self, agent_key: str) -> dict[tuple[str, str], _Waiting]:
+        """The one rule for what waits for an agent: its deliveries, but never a running wake."""
+        return {
+            key: waiting
+            for key, waiting in self._waiting.items()
+            if key[0] == agent_key and not waiting.running
+        }
+
+    def _as_waiting(self, waiting: _Waiting) -> WaitingDelivery:
+        return WaitingDelivery(
+            waiting.event,
+            WakeAttempt(waiting.number, self.attempts),
+            paused=waiting.paused_at is not None,
+            queued=waiting.due,
+        )
+
+    def discard(self, agent_key: str) -> list[WaitingDelivery]:
         """Throw away every delivery waiting for ``agent_key``, once — an operator's act.
 
         Paused deliveries and scheduled retries alike, and one whose time came and sits in the
@@ -403,11 +433,7 @@ class RetrySchedule:
         back at the next start, after the journal said it was thrown away.
         """
         with self._lock:
-            taken = {
-                key: waiting
-                for key, waiting in self._waiting.items()
-                if key[0] == agent_key and not waiting.running
-            }
+            taken = self._waiting_locked(agent_key)
             if not taken:
                 return []
             before = self._waiting
@@ -417,21 +443,14 @@ class RetrySchedule:
             except OSError:
                 self._waiting = before
                 raise
-            thrown: list[Discarded] = []
+            thrown: list[WaitingDelivery] = []
             for key, waiting in taken.items():
                 if waiting.cancel is not None:
                     waiting.cancel()
                     waiting.cancel = None
                 if waiting.due:
                     self._discarded[key] = waiting.event
-                thrown.append(
-                    Discarded(
-                        waiting.event,
-                        WakeAttempt(waiting.number, self.attempts),
-                        paused=waiting.paused_at is not None,
-                        queued=waiting.due,
-                    )
-                )
+                thrown.append(self._as_waiting(waiting))
             self._reap_poll_locked(agent_key)
         return thrown
 
